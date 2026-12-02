@@ -53,7 +53,8 @@ pub fn write_wav(path: &std::path::Path, buf: &[f32], sr: u32) -> std::io::Resul
 
 pub fn file_stem(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    s.trim_matches('_').to_string()
+    let t = s.trim_matches('_');
+    if t.is_empty() { "preset".to_string() } else { t.to_string() } // AUDIT: never produce an empty / hidden ".wav" name
 }
 
 /// Renders every preset (single note + 6-note chord), checks for NaN / silence / clipping and CPU load.
@@ -150,6 +151,98 @@ mod tests {
         for _ in 0..60 { eng.fill(&mut buf); }
         assert_eq!(shared.voices.load(Ordering::Relaxed), 0);
         assert_eq!(shared.chord_root.load(Ordering::Relaxed), u32::MAX);
+    }
+
+    /// AUDIT regression: flooding the event queue used to drop NoteOffs silently -> stuck notes.
+    /// Now the loss is counted and the engine releases everything.
+    #[test]
+    fn event_flood_leaves_no_stuck_note() {
+        let bank = Arc::new(WaveBank::generate());
+        let shared = Shared::new();
+        shared.params.load(&default_patch());
+        let mut eng = Engine::new(48000.0, shared.clone(), bank.clone());
+        shared.note_on(60, 100);
+        for _ in 0..3000 { shared.note_on(61, 90); shared.note_off(61); } // far beyond the 1024-slot queue
+        shared.note_off(60); // very likely dropped
+        let mut buf = vec![0.0f32; 2 * 4800];
+        for _ in 0..80 { eng.fill(&mut buf); }
+        assert_eq!(shared.voices.load(Ordering::Relaxed), 0, "flood must not leave a hanging note");
+    }
+
+    /// AUDIT regression: an instrument change must keep the sustain pedal state.
+    #[test]
+    fn sound_change_keeps_sustain_pedal() {
+        let bank = Arc::new(WaveBank::generate());
+        let shared = Shared::new();
+        shared.params.load(&default_patch());
+        let mut eng = Engine::new(48000.0, shared.clone(), bank.clone());
+        let mut buf = vec![0.0f32; 2 * 4800];
+        shared.push(crate::shared::Event::Sustain(true));
+        shared.note_on(60, 100); eng.fill(&mut buf);
+        shared.push(crate::shared::Event::SoundChange); eng.fill(&mut buf);
+        shared.note_on(64, 100); shared.note_off(64);
+        for _ in 0..5 { eng.fill(&mut buf); }
+        assert!(shared.voices.load(Ordering::Relaxed) > 0, "pedal still down: note must be held");
+        shared.push(crate::shared::Event::Sustain(false));
+        for _ in 0..80 { eng.fill(&mut buf); }
+    }
+
+    /// AUDIT regression: looper memory is capped at very high sample rates.
+    #[test]
+    fn looper_memory_capped_at_192k() {
+        let l = crate::looper::Looper::new(192000.0);
+        assert!(l.capacity_frames() <= 4_000_000);
+    }
+
+    /// AUDIT regression: file_stem never yields an empty name.
+    #[test]
+    fn file_stem_never_empty() { assert_eq!(file_stem("***"), "preset"); assert_eq!(file_stem("A b!"), "A_b"); }
+
+    /// AUDIT: randomized stress test. Extreme parameter values (min/max/NaN-adjacent), every event type in random
+    /// order and unusual sample rates must never panic, produce non-finite samples, or leave stuck voices.
+    #[test]
+    fn fuzz_engine_params_events_and_sample_rates() {
+        let bank = Arc::new(WaveBank::generate());
+        let mut seed = 0x1234_5678u32;
+        let mut rnd = move || { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; seed };
+        for &sr in &[22050.0f32, 44100.0, 48000.0, 96000.0, 192000.0] {
+            for round in 0..3 {
+                let shared = Shared::new();
+                let mut v = default_patch();
+                for i in 0..PARAM_COUNT {
+                    let p = &PARAMS[i];
+                    v[i] = match rnd() % 4 { 0 => p.min, 1 => p.max, 2 => p.min + (p.max - p.min) * (rnd() % 1000) as f32 / 1000.0, _ => p.def };
+                }
+                v[BPM] = [20.0, 300.0, 120.0][round % 3];
+                shared.params.load(&v);
+                let mut eng = Engine::new(sr, shared.clone(), bank.clone());
+                let mut buf = vec![0.0f32; 2 * 480];
+                for blk in 0..400 {
+                    for _ in 0..(rnd() % 4) {
+                        use crate::shared::Event as E;
+                        let n = (rnd() % 128) as u8;
+                        match rnd() % 12 {
+                            0..=3 => shared.note_on(n, (rnd() % 128) as u8),
+                            4..=5 => shared.note_off(n),
+                            6 => shared.push(E::Sustain(rnd() % 2 == 0)),
+                            7 => shared.push(E::Loop((rnd() % 5) as u8)), // includes an invalid command
+                            8 => shared.push(E::Drum((rnd() % 10) as u8, (rnd() % 128) as u8)), // includes out-of-range tracks
+                            9 => shared.push(E::AllOff),
+                            10 => shared.push(E::SoundChange),
+                            _ => { let i = (rnd() as usize) % PARAM_COUNT; let p = &PARAMS[i]; shared.params.set(i, p.min + (p.max - p.min) * (rnd() % 1000) as f32 / 1000.0); }
+                        }
+                    }
+                    if blk % 97 == 0 { shared.set_bend(((rnd() % 200) as f32 - 100.0) / 50.0); shared.set_mod((rnd() % 100) as f32 / 50.0); }
+                    eng.fill(&mut buf);
+                    assert!(buf.iter().all(|x| x.is_finite()), "non-finite output sr={sr} round={round} blk={blk}");
+                    assert!(buf.iter().all(|x| x.abs() <= 1.001), "output beyond soft-clip ceiling sr={sr} blk={blk}");
+                }
+                shared.push(crate::shared::Event::AllOff);
+                // envelope release can legitimately be several seconds (max release x ~1.7 to fall below the floor)
+                for _ in 0..4000 { eng.fill(&mut buf); }
+                assert_eq!(shared.voices.load(Ordering::Relaxed), 0, "stuck voices sr={sr} round={round}");
+            }
+        }
     }
 
     /// Drum machine -> looper through the real engine: record one bar of beat, stop the drums, and the

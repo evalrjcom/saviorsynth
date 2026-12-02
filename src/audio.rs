@@ -21,19 +21,20 @@ pub fn start(shared: Arc<Shared>, bank: Arc<WaveBank>) -> Result<AudioHandle, St
     if channels == 0 || sr < 8000 { return Err("unsupported audio device configuration".into()); }
     shared.sample_rate.store(sr, Ordering::Relaxed);
     let cfg: cpal::StreamConfig = supported.config();
+    let err_flag = shared.clone();
     let engine = Engine::new(sr as f32, shared, bank);
     let stream = match supported.sample_format() {
-        SampleFormat::F32 => build::<f32>(&device, &cfg, engine, channels),
-        SampleFormat::I16 => build::<i16>(&device, &cfg, engine, channels),
-        SampleFormat::U16 => build::<u16>(&device, &cfg, engine, channels),
-        SampleFormat::I32 => build::<i32>(&device, &cfg, engine, channels),
+        SampleFormat::F32 => build::<f32>(&device, &cfg, engine, channels, err_flag),
+        SampleFormat::I16 => build::<i16>(&device, &cfg, engine, channels, err_flag),
+        SampleFormat::U16 => build::<u16>(&device, &cfg, engine, channels, err_flag),
+        SampleFormat::I32 => build::<i32>(&device, &cfg, engine, channels, err_flag),
         f => Err(format!("unsupported sample format {f:?}")),
     }?;
     stream.play().map_err(|e| format!("cannot start stream: {e}"))?;
     Ok(AudioHandle { _stream: stream, info: format!("{} @ {} Hz", name, sr) })
 }
 
-fn build<T>(device: &cpal::Device, cfg: &cpal::StreamConfig, mut engine: Engine, channels: usize) -> Result<cpal::Stream, String>
+fn build<T>(device: &cpal::Device, cfg: &cpal::StreamConfig, mut engine: Engine, channels: usize, err_flag: Arc<Shared>) -> Result<cpal::Stream, String>
 where T: SizedSample + FromSample<f32> {
     const CHUNK: usize = 4096;
     let mut scratch = vec![0.0f32; CHUNK * 2];
@@ -54,7 +55,8 @@ where T: SizedSample + FromSample<f32> {
                 done += n;
             }
         },
-        |e| eprintln!("audio stream error: {e}"),
+        // AUDIT: remember the failure so the UI can tell the user (before: only printed to a console nobody sees)
+        move |e| { eprintln!("audio stream error: {e}"); err_flag.audio_err.store(1, Ordering::Relaxed); },
         None,
     ).map_err(|e| format!("cannot open audio stream: {e}"))
 }

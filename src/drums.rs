@@ -227,6 +227,11 @@ impl Room {
                 self.cidx[i] += 1;
                 acc += y;
             }
+            if !acc.is_finite() { // AUDIT: self-heal: a NaN would otherwise circulate in the feedback combs forever
+                for b in self.comb.iter_mut().chain(self.ap.iter_mut()) { b.fill(0.0); }
+                self.cst = [0.0; 8];
+                return (0.0, 0.0);
+            }
             let mut v = acc * 0.25;
             for a in 0..2 {
                 let i = side * 2 + a;

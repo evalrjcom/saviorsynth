@@ -1,4 +1,4 @@
-# saviorsynth_v8 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v9 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v8_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v8_linux_x86_64 && ./saviorsynth_v8_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v9_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v9_linux_x86_64 && ./saviorsynth_v9_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -128,10 +128,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v8 --list                         list presets
-saviorsynth_v8 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v8 --render all outdir/           render every preset
-saviorsynth_v8 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v9 --list                         list presets
+saviorsynth_v9 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v9 --render all outdir/           render every preset
+saviorsynth_v9 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building

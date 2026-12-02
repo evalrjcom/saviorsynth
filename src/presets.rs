@@ -408,6 +408,21 @@ pub fn to_text(p: &Preset, app: &str) -> String {
     s
 }
 
+/// AUDIT: bounded, regular-file-only reader. The old UI path did metadata() then read_to_string(): a file that grows
+/// in between (or a FIFO / device node, whose metadata length is 0) could be read without limit or block the UI forever.
+pub fn read_limited(path: &std::path::Path) -> Result<String, String> {
+    use std::io::Read;
+    const MAX: u64 = 200_000;
+    let md = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !md.is_file() { return Err("not a regular file".into()); }
+    if md.len() > MAX { return Err("preset file too large".into()); }
+    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    f.take(MAX + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    if buf.len() as u64 > MAX { return Err("preset file too large".into()); }
+    String::from_utf8(buf).map_err(|_| "not a UTF-8 text file".to_string())
+}
+
 /// Defensive parser: size/line limits, unknown keys ignored, every value clamped.
 pub fn from_text(text: &str, fallback_name: &str) -> Result<Preset, String> {
     if text.len() > 200_000 { return Err("preset file too large".into()); }
@@ -468,5 +483,18 @@ mod tests {
         assert_eq!(q.vals[A_POS], 0.0);
         assert_eq!(q.vals[F_CUT], PARAMS[F_CUT].def);
         assert!(q.vals[M1_DST] <= 16.0);
+    }
+
+    /// AUDIT regression: bounded reader rejects directories and oversized files.
+    #[test]
+    fn read_limited_rejects_bad_inputs() {
+        let d = std::env::temp_dir().join(format!("sv_rl_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(read_limited(&d).is_err(), "directory");
+        let big = d.join("big.txt"); std::fs::write(&big, vec![b'a'; 300_000]).unwrap();
+        assert!(read_limited(&big).is_err(), "oversized");
+        let ok = d.join("ok.txt"); std::fs::write(&ok, "name=x\n").unwrap();
+        assert!(read_limited(&ok).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

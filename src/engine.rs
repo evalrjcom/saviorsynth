@@ -292,8 +292,8 @@ impl Voice {
                 let pp = (off * spread + pan).clamp(-1.0, 1.0);
                 let ang = (pp + 1.0) * PI * 0.25;
                 uni.wm[u] = w;
-                uni.wl[u] = w * level * ang.cos() * 1.4142;
-                uni.wr[u] = w * level * ang.sin() * 1.4142;
+                uni.wl[u] = w * level * ang.cos() * std::f32::consts::SQRT_2;
+                uni.wr[u] = w * level * ang.sin() * std::f32::consts::SQRT_2;
             }
             runs[o] = OscRun {
                 on: true,
@@ -322,7 +322,7 @@ impl Voice {
         let q = 0.6 * (40.0f32 / 0.6).powf(res);
         let k1 = 1.0 / q;
         let co1 = SvfCoef::new(g, k1);
-        let co2 = SvfCoef::new(g, 1.4142);
+        let co2 = SvfCoef::new(g, std::f32::consts::SQRT_2);
         let (fmode, two) = match ftype { 0 => (FMode::Low, false), 1 => (FMode::Low, true), 2 => (FMode::High, false), 3 => (FMode::High, true), 4 => (FMode::Band, false), _ => (FMode::Notch, false) };
         let fmix = s[F_MIX];
         let (ra, rb, rs, rn) = (s[F_RA] >= 0.5, s[F_RB] >= 0.5, s[F_RS] >= 0.5, s[F_RN] >= 0.5);
@@ -361,7 +361,7 @@ impl Voice {
                         let b = &mut self.pink;
                         b[0] = 0.99886 * b[0] + w * 0.0555179; b[1] = 0.99332 * b[1] + w * 0.0750759;
                         b[2] = 0.96900 * b[2] + w * 0.1538520; b[3] = 0.86650 * b[3] + w * 0.3104856;
-                        b[4] = 0.55000 * b[4] + w * 0.5329522; b[5] = -0.7616 * b[5] - w * 0.0168980;
+                        b[4] = 0.55000 * b[4] + w * 0.5329522; b[5] = -0.7616 * b[5] - w * 0.016898;
                         let out = b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + w * 0.5362;
                         b[6] = w * 0.115926;
                         out * 0.22
@@ -588,12 +588,19 @@ impl Engine {
     }
 
     fn drain_events(&mut self) {
+        // AUDIT: events were lost (queue overflow) -> we cannot know which NoteOffs vanished: release everything
+        if self.shared.dropped.swap(0, Ordering::Relaxed) > 0 {
+            // discard the stale backlog too: its NoteOns have lost their NoteOffs, replaying them would re-hang the notes
+            while self.shared.events.pop().is_some() {}
+            self.perf.reset(); self.all_off();
+        }
         for _ in 0..128 {
             match self.shared.events.pop() {
                 Some(Event::NoteOn(n, v)) => { self.perf.track_on(n, v, self.latch); if !self.perf_act { self.note_on(n, v); } }
                 Some(Event::NoteOff(n)) => { self.perf.track_off(n, self.latch); if !self.perf_act { self.note_off(n); } }
                 Some(Event::AllOff) => { self.perf.reset(); self.all_off(); }
-                Some(Event::SoundChange) => { if self.perf_act { self.release_voices(); self.perf.resync(); } else { self.all_off(); } }
+                // AUDIT: a preset change used to call all_off(), which also cleared the sustain-pedal state while the pedal was still down
+                Some(Event::SoundChange) => { self.release_voices(); if self.perf_act { self.perf.resync(); } }
                 Some(Event::Sustain(b)) => self.set_sustain(b),
                 Some(Event::Loop(c)) => if let Some(cmd) = LoopCmd::from_u8(c) { self.looper.command(cmd, self.snap[LP_BARS] as usize, self.snap[BPM], self.sr); },
                 Some(Event::Drum(t, v)) => { let t = (t as usize).min(7); self.drums.trigger(t, v as f32 / 127.0 * self.snap[DR_V1 + t * 5]); }
@@ -653,6 +660,8 @@ impl Engine {
         for i in 0..BLOCK {
             let (l, r) = self.fx.process(bl[i], br[i]);
             let (l, r) = ((l + dl[i]) * mg, (r + dr[i]) * mg);
+            // AUDIT: a non-finite sample must never reach the looper buffer or the speakers
+            let (l, r) = if l.is_finite() && r.is_finite() { (l, r) } else { (0.0, 0.0) };
             // the looper records the live mix (never its own playback) and adds the loop back in
             let (ll, lr) = self.looper.process(l, r, lvol);
             let l = soft_clip(l + ll); let r = soft_clip(r + lr);

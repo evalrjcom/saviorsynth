@@ -561,7 +561,8 @@ impl Browser {
         let perf_on = merge_preset(&mut vals, &now, &self.presets[idx].cat);
         self.sh.params.load(&vals);
         // while the chord/arp stage plays, only swap the sound (keys, latch, progression position and arp clock continue)
-        self.sh.push(if perf_on { SynthEvent::SoundChange } else { SynthEvent::AllOff });
+        let _ = perf_on;
+        self.sh.push(SynthEvent::SoundChange); // AUDIT: keeps pedal state; with an idle stage it just releases the old sound
         if self.cat != 0 && self.presets[idx].cat != self.cats[self.cat - 1] {
             self.cat = self.cats.iter().position(|c| *c == self.presets[idx].cat).map(|i| i + 1).unwrap_or(0);
             self.cat_choice.set_value(self.cat as i32);
@@ -703,7 +704,7 @@ fn tap_button(c: &Ctx, x: i32, y: i32, w: i32, h: i32) -> button::Button {
     b.set_callback(move |_| {
         let now = std::time::Instant::now();
         let mut t = taps.borrow_mut();
-        if t.last().map_or(false, |l| now.duration_since(*l).as_secs_f32() > 2.5) { t.clear(); }
+        if t.last().is_some_and(|l| now.duration_since(*l).as_secs_f32() > 2.5) { t.clear(); }
         t.push(now);
         if t.len() > 6 { t.remove(0); }
         if t.len() >= 2 {
@@ -749,8 +750,10 @@ fn randomize(sh: &Shared) {
 fn write_atomic(path: &std::path::Path, data: &str) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("scpreset.tmp");
-    { let _ = std::fs::remove_file(&tmp); let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?; f.write_all(data.as_bytes())?; f.sync_all()?; }
-    std::fs::rename(&tmp, path)
+    let _ = std::fs::remove_file(&tmp);
+    let res = (|| { let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?; f.write_all(data.as_bytes())?; f.sync_all()?; std::fs::rename(&tmp, path) })();
+    if res.is_err() { let _ = std::fs::remove_file(&tmp); } // AUDIT: a failed save no longer leaves a stray .tmp file behind
+    res
 }
 
 // ------------------------------------------------------------------ main window
@@ -802,7 +805,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     let mut midi_choice = menu::Choice::new(1096, 14, 136, 22, "");
     style_choice(&mut midi_choice);
     label(1096, 1, 108, 12, "MIDI input", DIM, 9);
-    label(236, 38, 650, 12, &format!("Audio: {}", audio_info), if audio_res.is_ok() { DIM } else { 0xe05050 }, 9);
+    let audio_lbl = label(236, 38, 650, 12, &format!("Audio: {}", audio_info), if audio_res.is_ok() { DIM } else { 0xe05050 }, 9);
 
     let g_synth = group::Group::new(0, 50, 1240, 554, "");
     // ---------------------------------------------------- row 1: oscillators, sub/noise, filter, master
@@ -1110,7 +1113,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
             fc.set_option(dialog::NativeFileChooserOptions::SaveAsConfirm);
             fc.set_filter("Presets\t*.scpreset");
             fc.set_preset_file(&format!("{}.scpreset", crate::offline::file_stem(&name)));
-            let _ = fc.show();
+            fc.show();
             let mut path = fc.filename();
             if path.as_os_str().is_empty() { return; }
             if path.extension().is_none() { path.set_extension("scpreset"); }
@@ -1123,15 +1126,14 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         b_load.set_callback(move |_| {
             let mut fc = dialog::NativeFileChooser::new(dialog::NativeFileChooserType::BrowseFile);
             fc.set_filter("Presets\t*.scpreset");
-            let _ = fc.show();
+            fc.show();
             let path = fc.filename();
             if path.as_os_str().is_empty() { return; }
             let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "User".into());
-            let text = match std::fs::metadata(&path) {
-                Ok(m) if m.len() > 200_000 => { dialog::alert_default("Preset file is too large."); return; }
-                Ok(_) => match std::fs::read_to_string(&path) { Ok(t) => t, Err(e) => { dialog::alert_default(&format!("Could not read preset:\n{e}")); return; } },
-                Err(e) => { dialog::alert_default(&format!("Could not open preset:\n{e}")); return; }
-            };
+            // AUDIT: bounded regular-file read (see presets::read_limited)
+            let text = match presets::read_limited(&path) { Ok(t) => t, Err(e) => { dialog::alert_default(&format!("Could not read preset:\n{e}")); return; } };
+            // AUDIT: cap the number of loaded user presets (each load used to grow the list without limit)
+            if b.borrow().presets.len() >= 2000 { dialog::alert_default("Too many presets loaded (limit 2000)."); return; }
             match presets::from_text(&text, &presets::sanitize_name(&stem)) {
                 Ok(p) => b.borrow_mut().add_user(p),
                 Err(e) => dialog::alert_default(&format!("Not a valid preset file: {e}")),
@@ -1153,7 +1155,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
             if v > 0 {
                 match midi::connect((v - 1) as usize, sh.clone()) {
                     Ok(conn) => *mc.borrow_mut() = Some(conn),
-                    Err(e) => dialog::alert_default(&format!("MIDI: {e}")),
+                    Err(e) => { ch.set_value(0); dialog::alert_default(&format!("MIDI: {e}")) } // AUDIT: show "(none)" when the connection failed
                 }
             }
         });
@@ -1210,10 +1212,18 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let last = Rc::new(Cell::new(u32::MAX));
         let mut chord_w = chord_lbl.clone();
         let last_chord = Rc::new(RefCell::new(String::new()));
+        let mut audio_lbl = audio_lbl.clone();
+        let audio_dead = Rc::new(Cell::new(false));
         app::add_timeout3(0.04, move |h| {
             let r = sh.chord_root.load(std::sync::atomic::Ordering::Relaxed);
             let name = if r == u32::MAX { String::new() } else { crate::perform::chord_name(r as i32, sh.chord_mask.load(std::sync::atomic::Ordering::Relaxed)) };
             if *last_chord.borrow() != name { chord_w.set_label(&name); chord_w.redraw(); *last_chord.borrow_mut() = name; }
+            // AUDIT: device lost / stream died -> say so instead of staying silently mute
+            if !audio_dead.get() && sh.audio_err.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+                audio_dead.set(true);
+                audio_lbl.set_label("AUDIO ERROR: the output device stopped - check the device and restart the app");
+                audio_lbl.set_label_color(col(0xe05050)); audio_lbl.redraw();
+            }
             scope_w.redraw(); meter_w.redraw(); kbw.redraw();
             if gridw.visible() { gridw.redraw(); loopw.redraw(); }
             let n = sh.voices.load(std::sync::atomic::Ordering::Relaxed);

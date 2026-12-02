@@ -35,6 +35,8 @@ pub struct Shared {
     pub loop_state: AtomicU32, // looper::LState as u32
     pub loop_pos: AtomicU32,   // f32 0..1 position/progress
     pub drum_step: AtomicU32,  // current drum step 0..15, or u32::MAX when stopped
+    pub dropped: AtomicU32,    // AUDIT: events lost to a full queue since the engine last looked (a lost NoteOff = stuck note)
+    pub audio_err: AtomicU32,  // AUDIT: set by the audio stream error callback (device unplugged / stream died)
 }
 
 impl Shared {
@@ -55,10 +57,13 @@ impl Shared {
             loop_state: AtomicU32::new(0),
             loop_pos: AtomicU32::new(0),
             drum_step: AtomicU32::new(u32::MAX),
+            dropped: AtomicU32::new(0),
+            audio_err: AtomicU32::new(0),
         })
     }
-    /// Never blocks; silently drops the event if the queue is full (only possible under a flood).
-    pub fn push(&self, e: Event) { let _ = self.events.push(e); }
+    /// Never blocks. AUDIT: if the queue is full (flood) the loss is now *recorded*, so the engine can release
+    /// everything instead of leaving a note hanging because its NoteOff was silently dropped.
+    pub fn push(&self, e: Event) { if self.events.push(e).is_err() { self.dropped.fetch_add(1, Ordering::Relaxed); } }
     pub fn note_on(&self, n: u8, v: u8) { if n < 128 { self.push(Event::NoteOn(n, v.clamp(1, 127))); } }
     pub fn note_off(&self, n: u8) { if n < 128 { self.push(Event::NoteOff(n)); } }
     pub fn set_bend(&self, v: f32) { self.bend.store(v.clamp(-1.0, 1.0).to_bits(), Ordering::Relaxed); }

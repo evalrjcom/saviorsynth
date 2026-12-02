@@ -231,14 +231,17 @@ impl Performer {
     /// Advance one render block. Returns the number of events in `self.out`.
     pub fn process(&mut self, s: &[f32], bpm: f32, sr: f32) -> usize {
         self.nout = 0;
+        let mode = (s[CH_MODE] as usize).min(3);
+        let arp = s[AR_ON] >= 0.5;
+        // AUDIT: if the stage is idle (keys up), pending humanized note-ons are dropped *before* they are flushed;
+        // previously an elapsed one fired and was released in the same block (an audible tick).
+        if (mode == 0 && !arp) || self.nsrc == 0 { self.npend = 0; }
         // humanized notes whose delay has elapsed
         let mut i = 0;
         while i < self.npend {
             self.pend[i].0 -= BLOCK_SAMPLES as i32;
             if self.pend[i].0 <= 0 { let (_, n, v) = self.pend[i]; self.pend.copy_within(i + 1..self.npend, i); self.npend -= 1; self.emit(true, n as i32, v); } else { i += 1; }
         }
-        let mode = (s[CH_MODE] as usize).min(3);
-        let arp = s[AR_ON] >= 0.5;
         let dt = (bpm.clamp(20.0, 300.0) as f64 / 60.0) * BLOCK_SAMPLES / (sr.max(8000.0) as f64);
         if (mode == 0 && !arp) || self.nsrc == 0 {
             self.release_owned(); self.running = false; self.beat += dt; self.info_root = -1; return self.nout;

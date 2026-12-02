@@ -53,12 +53,13 @@ fn main() {
         let sel: Vec<&presets::Preset> = if which == "all" { list.iter().collect() }
             else { list.iter().filter(|p| p.name.to_lowercase().contains(&which.to_lowercase())).take(1).collect() };
         if sel.is_empty() { eprintln!("no preset matches '{which}' (see --list)"); std::process::exit(2); }
-        for p in sel {
+        for (n, p) in sel.into_iter().enumerate() {
             let buf = offline::render(&bank, &p.vals, &[note], secs, secs * 0.65, 48000.0);
             let path = if which == "all" {
                 let dir = std::path::Path::new(out);
                 if let Err(e) = std::fs::create_dir_all(dir) { eprintln!("cannot create {out}: {e}"); std::process::exit(1); }
-                dir.join(format!("{}.wav", offline::file_stem(&p.name)))
+                // AUDIT: numeric prefix - different preset names could sanitize to the same file name and overwrite each other
+                dir.join(format!("{:03}_{}.wav", n + 1, offline::file_stem(&p.name)))
             } else { std::path::PathBuf::from(out) };
             match offline::write_wav(&path, &buf, 48000) {
                 Ok(()) => println!("wrote {}", path.display()),

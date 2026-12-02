@@ -6,6 +6,8 @@
 //! one big memset, so a button press can never cause an audio dropout.
 
 pub const MAX_SECS: usize = 32;
+/// AUDIT: hard memory cap (2 layers x stereo x f32 = 64 MB); at 192 kHz the maximum loop shortens to ~20 s instead of ~98 MB.
+const MAX_FRAMES: usize = 4_000_000;
 const FADE: usize = 128; // frames of click-free fade at the loop seam
 const CLEAR_CHUNK: usize = 8192; // frames cleared per block
 
@@ -26,8 +28,10 @@ pub struct Looper {
 }
 
 impl Looper {
+    #[cfg(test)]
+    pub fn capacity_frames(&self) -> usize { self.cap }
     pub fn new(sr: f32) -> Looper {
-        let cap = (sr.max(8000.0) as usize) * MAX_SECS;
+        let cap = ((sr.max(8000.0) as usize) * MAX_SECS).min(MAX_FRAMES);
         Looper { a: vec![0.0; cap * 2], b: vec![0.0; cap * 2], cap, len: 0, pos: 0, target: 0, state: LState::Empty, clr_a: 0, clr_b: 0 }
     }
     fn clearing(&self) -> bool { self.clr_a > 0 || self.clr_b > 0 }
