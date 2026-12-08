@@ -772,8 +772,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "saviorsynth_v10"
-version = "10.0.0"
+name = "saviorsynth_v11"
+version = "11.0.0"
 dependencies = [
  "cpal",
  "crossbeam-queue",

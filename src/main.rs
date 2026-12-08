@@ -5,6 +5,7 @@ mod audio;
 mod drums;
 mod engine;
 mod fx;
+mod history;
 mod looper;
 mod midi;
 mod offline;

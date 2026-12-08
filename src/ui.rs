@@ -40,6 +40,18 @@ fn carries_perf(cat: &str) -> bool { matches!(cat, "Chords" | "Progressions" | "
 /// v10: Transpose and Key Lock belong to the player, not the patch: they survive *every* preset load (even Beats / User).
 fn is_session(i: usize) -> bool { let k = PARAMS[i].key; k == "TRANSPOSE" || k == "KEY_ROOT" || k == "KEY_SCALE" }
 
+/// v11: apply one undo/redo step to the parameter store and refresh every widget.
+fn apply_history(sh: &Shared, hist: &Rc<RefCell<crate::history::History>>, refresh: &Refresh, undo: bool) {
+    let cur = sh.params.snapshot();
+    let target = { let mut h = hist.borrow_mut(); if undo { h.undo(&cur) } else { h.redo(&cur) } };
+    if let Some(v) = target {
+        sh.params.load(&v);
+        hist.borrow_mut().rebase(&sh.params.snapshot());
+        for r in refresh.borrow().iter() { r(); }
+        app::redraw();
+    }
+}
+
 fn merge_preset(vals: &mut [f32], now: &[f32], cat: &str) -> bool {
     for i in 0..PARAM_COUNT { if is_session(i) { vals[i] = now[i]; } }
     let perf_on = now[CH_MODE] >= 0.5 || now[AR_ON] >= 0.5;
@@ -816,6 +828,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     };
     let refresh: Refresh = Rc::new(RefCell::new(Vec::new()));
     let c = Ctx { sh: sh.clone(), bank: bank.clone(), refresh: refresh.clone() };
+    let hist = Rc::new(RefCell::new(crate::history::History::new(&sh.params.snapshot()))); // v11
     let pressed: Pressed = Rc::new(RefCell::new([0u8; 128]));
 
     let mut win = window::Window::new(60, 40, 1240, 816, "");
@@ -846,7 +859,16 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     let mut midi_choice = menu::Choice::new(1096, 14, 136, 22, "");
     style_choice(&mut midi_choice);
     label(1096, 1, 108, 12, "MIDI input", DIM, 9);
-    let audio_lbl = label(236, 38, 650, 12, &format!("Audio: {}", audio_info), if audio_res.is_ok() { DIM } else { 0xe05050 }, 9);
+    let audio_lbl = label(236, 38, 470, 12, &format!("Audio: {}", audio_info), if audio_res.is_ok() { DIM } else { 0xe05050 }, 9);
+
+    // v11: undo / redo (also Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z)
+    let mut b_undo = button::Button::new(712, 36, 44, 14, "Undo");
+    let mut b_redo = button::Button::new(760, 36, 44, 14, "Redo");
+    for b in [&mut b_undo, &mut b_redo] { style_button(b); b.set_label_size(9); }
+    b_undo.set_tooltip("Undo the last parameter change (Ctrl+Z)");
+    b_redo.set_tooltip("Redo (Ctrl+Y or Ctrl+Shift+Z)");
+    { let (sh, h, rf) = (sh.clone(), hist.clone(), refresh.clone()); b_undo.set_callback(move |_| apply_history(&sh, &h, &rf, true)); }
+    { let (sh, h, rf) = (sh.clone(), hist.clone(), refresh.clone()); b_redo.set_callback(move |_| apply_history(&sh, &h, &rf, false)); }
 
     let g_synth = group::Group::new(0, 50, 1240, 554, "");
     // ---------------------------------------------------- row 1: oscillators, sub/noise, filter, master
@@ -1215,9 +1237,19 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let held: Rc<RefCell<HashMap<char, u8>>> = Rc::new(RefCell::new(HashMap::new()));
         const KEYS: &str = "awsedftgyhujkolp;";
         let mut winc = win.clone();
+        let (hist_k, refresh_k) = (hist.clone(), refresh.clone());
         win.handle(move |_, ev| {
             match ev {
                 Event::KeyDown | Event::Shortcut => {
+                    // v11: Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo
+                    let st = app::event_state();
+                    if st.intersects(EventState::Ctrl | EventState::Command) {
+                        match app::event_key().to_char().map(|c| c.to_ascii_lowercase()) {
+                            Some('z') => { apply_history(&sh, &hist_k, &refresh_k, !st.contains(EventState::Shift)); return true; }
+                            Some('y') => { apply_history(&sh, &hist_k, &refresh_k, false); return true; }
+                            _ => {}
+                        }
+                    }
                     if app::event_state().intersects(EventState::Ctrl | EventState::Alt | EventState::Command) { return false; }
                     let Some(ch) = app::event_key().to_char().map(|c| c.to_ascii_lowercase()) else { return false };
                     if ch == 'z' || ch == 'x' {
@@ -1259,7 +1291,15 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let last_chord = Rc::new(RefCell::new(String::new()));
         let mut audio_lbl = audio_lbl.clone();
         let audio_dead = Rc::new(Cell::new(false));
+        let (hist_t, mut bu, mut br) = (hist.clone(), b_undo.clone(), b_redo.clone());
         app::add_timeout3(0.04, move |h| {
+            // v11: feed the undo history; grey the buttons out when there is nothing to do
+            {
+                let mut hs = hist_t.borrow_mut();
+                hs.tick(&sh.params.snapshot());
+                if hs.can_undo() { if !bu.active() { bu.activate(); } } else if bu.active() { bu.deactivate(); }
+                if hs.can_redo() { if !br.active() { br.activate(); } } else if br.active() { br.deactivate(); }
+            }
             let r = sh.chord_root.load(std::sync::atomic::Ordering::Relaxed);
             let name = if r == u32::MAX { String::new() } else { crate::perform::chord_name(r as i32, sh.chord_mask.load(std::sync::atomic::Ordering::Relaxed)) };
             if *last_chord.borrow() != name { chord_w.set_label(&name); chord_w.redraw(); *last_chord.borrow_mut() = name; }
