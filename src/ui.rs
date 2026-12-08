@@ -27,7 +27,7 @@ fn col(h: u32) -> Color { Color::from_hex(h) }
 
 /// Parameters that belong to the *session*, not the patch: tempo, humanize, drum machine, looper.
 /// They are kept when you browse presets (except "Beats" demos and files you load yourself).
-fn is_global(i: usize) -> bool { let k = PARAMS[i].key; k == "BPM" || k.starts_with("DR_") || k.starts_with("LP_") || k.starts_with("HUM_") }
+fn is_global(i: usize) -> bool { let k = PARAMS[i].key; k == "BPM" || k == "TRANSPOSE" || k == "KEY_ROOT" || k == "KEY_SCALE" || k.starts_with("DR_") || k.starts_with("LP_") || k.starts_with("HUM_") }
 
 /// Chord / progression / arpeggiator settings (the performance stage).
 fn is_perf(i: usize) -> bool { let k = PARAMS[i].key; k.starts_with("CH_") || k.starts_with("PR_") || k.starts_with("AR_") }
@@ -37,7 +37,11 @@ fn carries_perf(cat: &str) -> bool { matches!(cat, "Chords" | "Progressions" | "
 /// Merge a preset into the running session. Session settings (tempo, drums, looper, humanize) survive normal browsing;
 /// while a progression/arpeggiator is playing, a plain *instrument* preset keeps the stage and its latched keys, so you
 /// can change sounds without it stopping. Returns true when the performance stage was active (-> soft sound change).
+/// v10: Transpose and Key Lock belong to the player, not the patch: they survive *every* preset load (even Beats / User).
+fn is_session(i: usize) -> bool { let k = PARAMS[i].key; k == "TRANSPOSE" || k == "KEY_ROOT" || k == "KEY_SCALE" }
+
 fn merge_preset(vals: &mut [f32], now: &[f32], cat: &str) -> bool {
+    for i in 0..PARAM_COUNT { if is_session(i) { vals[i] = now[i]; } }
     let perf_on = now[CH_MODE] >= 0.5 || now[AR_ON] >= 0.5;
     if cat != "Beats" && cat != "User" {
         for i in 0..PARAM_COUNT { if is_global(i) { vals[i] = now[i]; } }
@@ -690,10 +694,47 @@ fn readout(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize) -> widget::Widget 
         draw::set_draw_color(col(PANEL));
         draw::draw_rectf(w.x(), w.y(), w.w(), w.h());
         draw::set_font(Font::HelveticaBold, 10);
-        draw::set_draw_color(col(ACC2));
+        // v10: orange = tempo frozen by an existing loop
+        draw::set_draw_color(col(if p == BPM && sh.params.bpm_locked() { 0xe0a030 } else { ACC2 }));
         draw::draw_text2(&PARAMS[p].format(sh.params.get(p)), w.x(), w.y(), w.w(), w.h(), Align::Left);
     });
     wd
+}
+
+/// v10: indicator box with decrement / increment buttons (click - / +, Shift = octave step for Transpose, wheel over the box,
+/// double-click the box to reset). Enum parameters (Key) wrap around.
+fn stepper(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize) {
+    let bw = 16;
+    let mut dec = button::Button::new(x, y, bw, h, "-");
+    let mut inc = button::Button::new(x + w - bw, y, bw, h, "+");
+    style_button(&mut dec); style_button(&mut inc);
+    let step = move |sh: &Shared, dir: f32, big: bool| {
+        let def = &PARAMS[p];
+        let n = (def.max - def.min) as i32 + 1;
+        let mut v = sh.params.get(p).round() + dir * if big && p == TRANSPOSE { 12.0 } else { 1.0 };
+        if matches!(def.kind, Kind::Enum(_)) { v = ((v - def.min) as i32).rem_euclid(n) as f32 + def.min; }
+        sh.params.set(p, v);
+        app::redraw();
+    };
+    { let sh = c.sh.clone(); dec.set_callback(move |_| step(&sh, -1.0, app::event_state().contains(EventState::Shift))); }
+    { let sh = c.sh.clone(); inc.set_callback(move |_| step(&sh, 1.0, app::event_state().contains(EventState::Shift))); }
+    let mut disp = widget::Widget::new(x + bw, y, w - 2 * bw, h, "");
+    { let sh = c.sh.clone(); disp.draw(move |wd| {
+        draw::set_draw_color(col(PANEL));
+        draw::draw_rectf(wd.x(), wd.y(), wd.w(), wd.h());
+        draw::set_font(Font::HelveticaBold, 11);
+        let active = sh.params.get(p) != PARAMS[p].def || (p == KEY_ROOT && sh.params.get(KEY_SCALE) >= 0.5);
+        draw::set_draw_color(col(if active { ACC2 } else { DIM }));
+        draw::draw_text2(&PARAMS[p].format(sh.params.get(p)), wd.x(), wd.y(), wd.w(), wd.h(), Align::Center);
+    }); }
+    { let sh = c.sh.clone(); disp.handle(move |wd, ev| match ev {
+        Event::Push if app::event_clicks() => { sh.params.set(p, PARAMS[p].def); wd.redraw(); true }
+        Event::Push => true,
+        Event::MouseWheel => { let d = -(app::event_dy_value() as f32); if d != 0.0 { step(&sh, d.signum(), false); } true }
+        _ => false,
+    }); }
+    let d2 = disp.clone();
+    c.refresh.borrow_mut().push(Box::new(move || d2.clone().redraw()));
 }
 
 /// Tap-tempo button: averages the last few taps (resets after a 2.5 s pause) and writes BPM.
@@ -1011,7 +1052,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         label(520, ly + 24, 100, 11, "LENGTH", DIM, 8); choice(&c, 520, ly + 38, 110, 22, LP_BARS);
         label(650, ly + 24, 100, 11, "LOOP LEVEL", DIM, 8); ctl(&c, 650, ly + 38, 170, 22, LP_VOL, "", Style::HSlider);
         let lv = loop_view(sh.clone(), 20, ly + 84, 1200, 28);
-        label(20, ly + 118, 1200, 26, "REC starts recording at once for the chosen number of bars (length from BPM) and then loops; press REC again to overdub, again to stop overdubbing. In Free length, press REC again to set the loop length. UNDO DUB removes all overdubs. CLEAR empties the loop.", DIM, 9);
+        label(20, ly + 118, 1200, 26, "REC starts recording at once for the chosen number of bars (length from BPM) and then loops; press REC again to overdub, again to stop overdubbing. In Free length, press REC again to set the loop length. UNDO DUB removes all overdubs. CLEAR empties the loop. While a loop exists the tempo is frozen (orange BPM) so the loop and drums stay in sync.", DIM, 9);
         (grid, lv)
     };
     g_drum.end();
@@ -1037,8 +1078,12 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         h("TEMPO (arp, progression, drums, looper)", x + 6, r4 + 91);
         ctl(&c, x + 6, r4 + 100, 200, 20, BPM, "", Style::HSlider);
         readout(&c, x + 212, r4 + 101, 64, 18, BPM); tap_button(&c, x + 282, r4 + 100, 44, 20);
-        toggle(&c, x + 340, r4 + 100, 60, 20, CH_LATCH, "Latch");
-        label(x + 406, r4 + 102, 250, 12, "hold the chord / progression after you let go", DIM, 8);
+        let mut latch = toggle(&c, x + 340, r4 + 100, 60, 20, CH_LATCH, "Latch");
+        latch.set_tooltip("Latch: keep the chord / progression playing after you let go of the key");
+        // v10: key signature + transpose indicator boxes
+        h("KEY", x + 406, r4 + 91); stepper(&c, x + 406, r4 + 100, 84, 20, KEY_ROOT);
+        h("KEY LOCK", x + 494, r4 + 91); choice(&c, x + 494, r4 + 100, 62, 20, KEY_SCALE);
+        h("TRANSPOSE", x + 564, r4 + 91); stepper(&c, x + 564, r4 + 100, 90, 20, TRANSPOSE);
     }
     {
         let x = 672;

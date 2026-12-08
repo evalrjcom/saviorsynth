@@ -1,4 +1,4 @@
-# saviorsynth_v9 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v10 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v9_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v9_linux_x86_64 && ./saviorsynth_v9_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v10_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v10_linux_x86_64 && ./saviorsynth_v10_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -77,6 +77,11 @@ The bottom panels sit between your keys and the voices. Play **one key** and the
 | Progression | the key is the tonic; the chord **steps through a progression** (I-IV-V-I, I-V-VI-IV, II-V-I, I-VI-IV-V, VI-IV-I-V, **I-II-IV-I**, I-IV-II-V, I-III-IV-V, I-II-IV-V, I-VII-VI-V, or **Custom** steps 1-4) every `Step Length` (2 bars / 1 bar / 1/2 bar / 1 beat, tempo from `BPM`) |
 
 `Scale`: Major, Minor, Dorian, Mixolydian, Harmonic Minor. `Variation`: Triad, Sus2, Sus4, 6th, 7th (diatonic), Dom 7, 9th, Add9, Power (5th), Octave.
+**Key / Key Lock / Transpose** (Chords panel, right of the tempo row; new in v10): every note you play (keys or MIDI) is mapped *before* the chord, progression and arpeggiator see it.
+- `Transpose` -24..+24 semitones (`-`/`+` buttons, Shift-click = one octave, mouse wheel, double-click resets). Notes that would leave the MIDI range are ignored.
+- `Key` (C..B) + `Key Lock` (Off / Major / Minor): notes outside the scale are snapped down to the nearest scale tone, then transposed. Chords and arps built from the mapped note follow automatically.
+- These are *session* settings: they stay in place while you browse presets (also Beats / User). A note released after you changed Transpose still releases the note it started.
+
 `Latch` (Chords panel): hold the chord / progression after you let go of the key; the next key press replaces it, switching Latch off releases it. The Arpeggiator's own `Latch` does the same for the arp; either one latches the stage.
 **Changing instrument while playing:** when a progression, chord or arpeggiator is running, choosing a normal instrument preset only swaps the sound: the stage settings (mode, progression, arp, latch), the held/latched keys, the progression position and the arp clock all continue, and the chord simply re-triggers with the new sound. Presets from the *Chords*, *Progressions*, *Arps*, *Beats* and *User* categories bring their own stage setup and replace the running one (held keys still continue).
 `Inversion`: Root / 1st / 2nd / 3rd. `Open` = drop-2 voicing. `Bass` = add the chord root an octave below.
@@ -88,8 +93,9 @@ The detected chord name (e.g. *Fmaj7*) is shown in the panel while a chord plays
 - `Inversion Cycle` (**inverted chord shapes**): Fixed, Cycle Up, Cycle Down or Ping-Pong — each completed pattern cycle moves the chord to its next inversion.
 - The stage runs on the audio thread with fixed-size buffers (no allocation); toggling it mid-note never leaves stuck notes.
 
-**TEMPO** — one global `BPM` (20-300) drives the arpeggiator, progressions, drum machine and looper. Set it with the BPM
+**TEMPO** — one global `BPM` (40-240) drives the arpeggiator, progressions, drum machine and looper. Set it with the BPM
 slider (in the Chords and Arpeggiator panels and on the Drums page) or with **Tap** (average of your last 6 taps).
+**Tempo lock (v10):** while a loop exists (recording, playing, dubbing or stopped) the tempo is frozen, because the recorded audio has a fixed length; the BPM readouts turn orange. Press `CLEAR` to change tempo again. A preset load cannot change a frozen tempo either.
 
 **HUMANIZE** (Arpeggiator panel, all default to 0 = off) — makes the machine-perfect stage feel played:
 `Time` = notes land slightly late / strummed (up to ~35 ms for arp and chords, ~25 ms for drums),
@@ -128,10 +134,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v9 --list                         list presets
-saviorsynth_v9 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v9 --render all outdir/           render every preset
-saviorsynth_v9 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v10 --list                         list presets
+saviorsynth_v10 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v10 --render all outdir/           render every preset
+saviorsynth_v10 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building

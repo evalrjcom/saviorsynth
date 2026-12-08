@@ -10,6 +10,8 @@ ENUMS = {
  "LFO_SHAPES": ["Sine","Triangle","Saw Up","Saw Down","Square","Smooth Rnd","Sample&Hold"],
  "SYNC_NAMES": ["Free","1/1","1/2","1/4","1/8","1/16","1/4T","1/8T","1/16T","1/4.","1/8.","1/16."],
  "VOICE_MODES": ["Poly","Mono","Legato"],
+ "NOTE_NAMES": ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"],
+ "KEY_SCALES": ["Off","Major","Minor"],
  "MOD_SRCS": ["None","Env 2","Env 3","LFO 1","LFO 2","LFO 3","LFO 4","Velocity","Key","Mod Wheel","Random"],
  "MOD_DSTS": ["None","A Position","B Position","A Warp","B Warp","A Pitch","B Pitch","A Level","B Level","Sub Level","Noise Level","Cutoff","Resonance","Drive","Detune","Pan","Amp Level"],
  "CHORD_MODES": ["Off","One-Key","Degree","Progression"],
@@ -38,6 +40,10 @@ add("MODE","Mode",0,2,0,en("VOICE_MODES"))
 add("GLIDE","Glide",0.001,2,0.001,"Exp","Sec")
 add("BEND","Bend Range",0,24,2,"Int","Semi")
 add("BPM","BPM",40,240,120,"Lin","Bpm")
+# v10: session-level note mapping applied to every incoming note (keys, MIDI) before chord/arp/progression
+add("TRANSPOSE","Transpose",-24,24,0,"Int","Semi")
+add("KEY_ROOT","Key",0,11,0,en("NOTE_NAMES"))
+add("KEY_SCALE","Key Lock",0,2,0,en("KEY_SCALES"))
 for X,on in (("A",1),("B",0)):
     add(X+"_ON","On",0,1,on,"Bool")
     add(X+"_WT","Wavetable",0,15,0,en("WT_NAMES"))
@@ -266,14 +272,50 @@ pub const SYNC_BEATS: [f32; 12] = [0.0, 4.0, 2.0, 1.0, 0.5, 0.25, 2.0 / 3.0, 1.0
 
 /// Parameter store shared between UI / MIDI threads and the audio thread.
 /// Values are f32 bit patterns in atomics: lock-free and wait-free on every platform we ship.
-pub struct ParamStore { v: Vec<AtomicU32> }
+pub struct ParamStore {
+    v: Vec<AtomicU32>,
+    /// v10 seqlock generation: odd while a whole-patch write (preset load / reset) is in progress.
+    gen: AtomicU32,
+    /// v10: tempo is frozen while a loop exists (the recorded audio has a fixed length).
+    bpm_lock: AtomicU32,
+}
 impl ParamStore {
-    pub fn new() -> Self { ParamStore { v: PARAMS.iter().map(|p| AtomicU32::new(p.def.to_bits())).collect() } }
+    pub fn new() -> Self { ParamStore { v: PARAMS.iter().map(|p| AtomicU32::new(p.def.to_bits())).collect(), gen: AtomicU32::new(0), bpm_lock: AtomicU32::new(0) } }
     #[inline] pub fn get(&self, i: usize) -> f32 { f32::from_bits(self.v[i].load(Ordering::Relaxed)) }
-    #[inline] pub fn set(&self, i: usize, x: f32) { self.v[i].store(PARAMS[i].clamp(x).to_bits(), Ordering::Relaxed) }
+    #[inline] pub fn set(&self, i: usize, x: f32) {
+        // v10: a frozen tempo ignores every writer (sliders, tap, presets, Random) in one place
+        if i == BPM && self.bpm_lock.load(Ordering::Relaxed) != 0 { return; }
+        self.v[i].store(PARAMS[i].clamp(x).to_bits(), Ordering::Relaxed)
+    }
+    pub fn set_bpm_lock(&self, on: bool) { self.bpm_lock.store(on as u32, Ordering::Relaxed); }
+    pub fn bpm_locked(&self) -> bool { self.bpm_lock.load(Ordering::Relaxed) != 0 }
+    /// v10: whole-patch writers bracket their stores so the audio thread never plays half of the old preset
+    /// and half of the new one (seqlock; single writer = the UI thread).
+    fn begin_write(&self) { self.gen.fetch_add(1, Ordering::Relaxed); std::sync::atomic::fence(Ordering::Release); }
+    fn end_write(&self) { self.gen.fetch_add(1, Ordering::Release); }
+    /// Lock-free, allocation-free consistent copy of all parameters for the audio thread.
+    /// Returns false (and leaves `out` untouched) if a patch write is in progress; the caller keeps its last values.
+    pub fn read_consistent(&self, out: &mut [f32]) -> bool {
+        for _ in 0..4 {
+            let g1 = self.gen.load(Ordering::Acquire);
+            if g1 & 1 == 1 { return false; }
+            for (i, o) in out.iter_mut().enumerate().take(PARAM_COUNT) { *o = f32::from_bits(self.v[i].load(Ordering::Relaxed)); }
+            std::sync::atomic::fence(Ordering::Acquire);
+            if self.gen.load(Ordering::Relaxed) == g1 { return true; }
+        }
+        false
+    }
     pub fn snapshot(&self) -> Vec<f32> { (0..PARAM_COUNT).map(|i| self.get(i)).collect() }
-    pub fn load(&self, vals: &[f32]) { for (i, v) in vals.iter().enumerate().take(PARAM_COUNT) { self.set(i, *v); } }
-    pub fn reset(&self) { for i in 0..PARAM_COUNT { self.set(i, PARAMS[i].def); } }
+    pub fn load(&self, vals: &[f32]) {
+        self.begin_write();
+        for (i, v) in vals.iter().enumerate().take(PARAM_COUNT) { self.set(i, *v); }
+        self.end_write();
+    }
+    pub fn reset(&self) {
+        self.begin_write();
+        for i in 0..PARAM_COUNT { self.set(i, PARAMS[i].def); }
+        self.end_write();
+    }
 }
 pub fn default_patch() -> Vec<f32> { PARAMS.iter().map(|p| p.def).collect() }
 pub fn index_of(key: &str) -> Option<usize> { PARAMS.iter().position(|p| p.key == key) }

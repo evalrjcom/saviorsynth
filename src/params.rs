@@ -65,6 +65,8 @@ pub static FILTER_TYPES: [&str; 6] = ["LP 12", "LP 24", "HP 12", "HP 24", "BP", 
 pub static LFO_SHAPES: [&str; 7] = ["Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Smooth Rnd", "Sample&Hold"];
 pub static SYNC_NAMES: [&str; 12] = ["Free", "1/1", "1/2", "1/4", "1/8", "1/16", "1/4T", "1/8T", "1/16T", "1/4.", "1/8.", "1/16."];
 pub static VOICE_MODES: [&str; 3] = ["Poly", "Mono", "Legato"];
+pub static NOTE_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+pub static KEY_SCALES: [&str; 3] = ["Off", "Major", "Minor"];
 pub static MOD_SRCS: [&str; 11] = ["None", "Env 2", "Env 3", "LFO 1", "LFO 2", "LFO 3", "LFO 4", "Velocity", "Key", "Mod Wheel", "Random"];
 pub static MOD_DSTS: [&str; 17] = ["None", "A Position", "B Position", "A Warp", "B Warp", "A Pitch", "B Pitch", "A Level", "B Level", "Sub Level", "Noise Level", "Cutoff", "Resonance", "Drive", "Detune", "Pan", "Amp Level"];
 pub static CHORD_MODES: [&str; 4] = ["Off", "One-Key", "Degree", "Progression"];
@@ -89,211 +91,214 @@ pub const MODE: usize = 2;
 pub const GLIDE: usize = 3;
 pub const BEND: usize = 4;
 pub const BPM: usize = 5;
-pub const A_ON: usize = 6;
-pub const A_WT: usize = 7;
-pub const A_POS: usize = 8;
-pub const A_WMODE: usize = 9;
-pub const A_WARP: usize = 10;
-pub const A_OCT: usize = 11;
-pub const A_SEMI: usize = 12;
-pub const A_FINE: usize = 13;
-pub const A_UNI: usize = 14;
-pub const A_DET: usize = 15;
-pub const A_BLEND: usize = 16;
-pub const A_PHASE: usize = 17;
-pub const A_RAND: usize = 18;
-pub const A_LEVEL: usize = 19;
-pub const A_PAN: usize = 20;
-pub const A_SPREAD: usize = 21;
-pub const B_ON: usize = 22;
-pub const B_WT: usize = 23;
-pub const B_POS: usize = 24;
-pub const B_WMODE: usize = 25;
-pub const B_WARP: usize = 26;
-pub const B_OCT: usize = 27;
-pub const B_SEMI: usize = 28;
-pub const B_FINE: usize = 29;
-pub const B_UNI: usize = 30;
-pub const B_DET: usize = 31;
-pub const B_BLEND: usize = 32;
-pub const B_PHASE: usize = 33;
-pub const B_RAND: usize = 34;
-pub const B_LEVEL: usize = 35;
-pub const B_PAN: usize = 36;
-pub const B_SPREAD: usize = 37;
-pub const SUB_ON: usize = 38;
-pub const SUB_SHAPE: usize = 39;
-pub const SUB_OCT: usize = 40;
-pub const SUB_LEVEL: usize = 41;
-pub const NOISE_ON: usize = 42;
-pub const NOISE_TYPE: usize = 43;
-pub const NOISE_LEVEL: usize = 44;
-pub const F_ON: usize = 45;
-pub const F_TYPE: usize = 46;
-pub const F_CUT: usize = 47;
-pub const F_RES: usize = 48;
-pub const F_DRIVE: usize = 49;
-pub const F_KEY: usize = 50;
-pub const F_ENV: usize = 51;
-pub const F_MIX: usize = 52;
-pub const F_RA: usize = 53;
-pub const F_RB: usize = 54;
-pub const F_RS: usize = 55;
-pub const F_RN: usize = 56;
-pub const E1_A: usize = 57;
-pub const E1_H: usize = 58;
-pub const E1_D: usize = 59;
-pub const E1_S: usize = 60;
-pub const E1_R: usize = 61;
-pub const E2_A: usize = 62;
-pub const E2_H: usize = 63;
-pub const E2_D: usize = 64;
-pub const E2_S: usize = 65;
-pub const E2_R: usize = 66;
-pub const E3_A: usize = 67;
-pub const E3_H: usize = 68;
-pub const E3_D: usize = 69;
-pub const E3_S: usize = 70;
-pub const E3_R: usize = 71;
-pub const L1_SHAPE: usize = 72;
-pub const L1_RATE: usize = 73;
-pub const L1_SYNC: usize = 74;
-pub const L1_TRIG: usize = 75;
-pub const L1_FADE: usize = 76;
-pub const L2_SHAPE: usize = 77;
-pub const L2_RATE: usize = 78;
-pub const L2_SYNC: usize = 79;
-pub const L2_TRIG: usize = 80;
-pub const L2_FADE: usize = 81;
-pub const L3_SHAPE: usize = 82;
-pub const L3_RATE: usize = 83;
-pub const L3_SYNC: usize = 84;
-pub const L3_TRIG: usize = 85;
-pub const L3_FADE: usize = 86;
-pub const L4_SHAPE: usize = 87;
-pub const L4_RATE: usize = 88;
-pub const L4_SYNC: usize = 89;
-pub const L4_TRIG: usize = 90;
-pub const L4_FADE: usize = 91;
-pub const M1_SRC: usize = 92;
-pub const M1_DST: usize = 93;
-pub const M1_AMT: usize = 94;
-pub const M2_SRC: usize = 95;
-pub const M2_DST: usize = 96;
-pub const M2_AMT: usize = 97;
-pub const M3_SRC: usize = 98;
-pub const M3_DST: usize = 99;
-pub const M3_AMT: usize = 100;
-pub const M4_SRC: usize = 101;
-pub const M4_DST: usize = 102;
-pub const M4_AMT: usize = 103;
-pub const M5_SRC: usize = 104;
-pub const M5_DST: usize = 105;
-pub const M5_AMT: usize = 106;
-pub const M6_SRC: usize = 107;
-pub const M6_DST: usize = 108;
-pub const M6_AMT: usize = 109;
-pub const M7_SRC: usize = 110;
-pub const M7_DST: usize = 111;
-pub const M7_AMT: usize = 112;
-pub const M8_SRC: usize = 113;
-pub const M8_DST: usize = 114;
-pub const M8_AMT: usize = 115;
-pub const D_ON: usize = 116;
-pub const D_TYPE: usize = 117;
-pub const D_DRIVE: usize = 118;
-pub const D_MIX: usize = 119;
-pub const C_ON: usize = 120;
-pub const C_RATE: usize = 121;
-pub const C_DEPTH: usize = 122;
-pub const C_DELAY: usize = 123;
-pub const C_MIX: usize = 124;
-pub const DL_ON: usize = 125;
-pub const DL_TIME: usize = 126;
-pub const DL_SYNC: usize = 127;
-pub const DL_FB: usize = 128;
-pub const DL_TONE: usize = 129;
-pub const DL_MIX: usize = 130;
-pub const DL_PP: usize = 131;
-pub const R_ON: usize = 132;
-pub const R_SIZE: usize = 133;
-pub const R_DAMP: usize = 134;
-pub const R_MIX: usize = 135;
-pub const CH_MODE: usize = 136;
-pub const CH_SCALE: usize = 137;
-pub const CH_DEG: usize = 138;
-pub const CH_QUAL: usize = 139;
-pub const CH_EXT: usize = 140;
-pub const CH_INV: usize = 141;
-pub const CH_OPEN: usize = 142;
-pub const CH_BASS: usize = 143;
-pub const CH_LATCH: usize = 144;
-pub const PR_PAT: usize = 145;
-pub const PR_LEN: usize = 146;
-pub const PR_S1: usize = 147;
-pub const PR_S2: usize = 148;
-pub const PR_S3: usize = 149;
-pub const PR_S4: usize = 150;
-pub const AR_ON: usize = 151;
-pub const AR_PAT: usize = 152;
-pub const AR_RATE: usize = 153;
-pub const AR_OCT: usize = 154;
-pub const AR_GATE: usize = 155;
-pub const AR_SWING: usize = 156;
-pub const AR_INVM: usize = 157;
-pub const AR_LATCH: usize = 158;
-pub const AR_ACC: usize = 159;
-pub const HUM_TIME: usize = 160;
-pub const HUM_VEL: usize = 161;
-pub const HUM_GATE: usize = 162;
-pub const DR_RUN: usize = 163;
-pub const DR_VOL: usize = 164;
-pub const DR_SWING: usize = 165;
-pub const DR_KIT: usize = 166;
-pub const DR_ROOM: usize = 167;
-pub const DR_T1: usize = 168;
-pub const DR_V1: usize = 169;
-pub const DR_M1: usize = 170;
-pub const DR_TUNE1: usize = 171;
-pub const DR_DEC1: usize = 172;
-pub const DR_T2: usize = 173;
-pub const DR_V2: usize = 174;
-pub const DR_M2: usize = 175;
-pub const DR_TUNE2: usize = 176;
-pub const DR_DEC2: usize = 177;
-pub const DR_T3: usize = 178;
-pub const DR_V3: usize = 179;
-pub const DR_M3: usize = 180;
-pub const DR_TUNE3: usize = 181;
-pub const DR_DEC3: usize = 182;
-pub const DR_T4: usize = 183;
-pub const DR_V4: usize = 184;
-pub const DR_M4: usize = 185;
-pub const DR_TUNE4: usize = 186;
-pub const DR_DEC4: usize = 187;
-pub const DR_T5: usize = 188;
-pub const DR_V5: usize = 189;
-pub const DR_M5: usize = 190;
-pub const DR_TUNE5: usize = 191;
-pub const DR_DEC5: usize = 192;
-pub const DR_T6: usize = 193;
-pub const DR_V6: usize = 194;
-pub const DR_M6: usize = 195;
-pub const DR_TUNE6: usize = 196;
-pub const DR_DEC6: usize = 197;
-pub const DR_T7: usize = 198;
-pub const DR_V7: usize = 199;
-pub const DR_M7: usize = 200;
-pub const DR_TUNE7: usize = 201;
-pub const DR_DEC7: usize = 202;
-pub const DR_T8: usize = 203;
-pub const DR_V8: usize = 204;
-pub const DR_M8: usize = 205;
-pub const DR_TUNE8: usize = 206;
-pub const DR_DEC8: usize = 207;
-pub const LP_BARS: usize = 208;
-pub const LP_VOL: usize = 209;
-pub const PARAM_COUNT: usize = 210;
+pub const TRANSPOSE: usize = 6;
+pub const KEY_ROOT: usize = 7;
+pub const KEY_SCALE: usize = 8;
+pub const A_ON: usize = 9;
+pub const A_WT: usize = 10;
+pub const A_POS: usize = 11;
+pub const A_WMODE: usize = 12;
+pub const A_WARP: usize = 13;
+pub const A_OCT: usize = 14;
+pub const A_SEMI: usize = 15;
+pub const A_FINE: usize = 16;
+pub const A_UNI: usize = 17;
+pub const A_DET: usize = 18;
+pub const A_BLEND: usize = 19;
+pub const A_PHASE: usize = 20;
+pub const A_RAND: usize = 21;
+pub const A_LEVEL: usize = 22;
+pub const A_PAN: usize = 23;
+pub const A_SPREAD: usize = 24;
+pub const B_ON: usize = 25;
+pub const B_WT: usize = 26;
+pub const B_POS: usize = 27;
+pub const B_WMODE: usize = 28;
+pub const B_WARP: usize = 29;
+pub const B_OCT: usize = 30;
+pub const B_SEMI: usize = 31;
+pub const B_FINE: usize = 32;
+pub const B_UNI: usize = 33;
+pub const B_DET: usize = 34;
+pub const B_BLEND: usize = 35;
+pub const B_PHASE: usize = 36;
+pub const B_RAND: usize = 37;
+pub const B_LEVEL: usize = 38;
+pub const B_PAN: usize = 39;
+pub const B_SPREAD: usize = 40;
+pub const SUB_ON: usize = 41;
+pub const SUB_SHAPE: usize = 42;
+pub const SUB_OCT: usize = 43;
+pub const SUB_LEVEL: usize = 44;
+pub const NOISE_ON: usize = 45;
+pub const NOISE_TYPE: usize = 46;
+pub const NOISE_LEVEL: usize = 47;
+pub const F_ON: usize = 48;
+pub const F_TYPE: usize = 49;
+pub const F_CUT: usize = 50;
+pub const F_RES: usize = 51;
+pub const F_DRIVE: usize = 52;
+pub const F_KEY: usize = 53;
+pub const F_ENV: usize = 54;
+pub const F_MIX: usize = 55;
+pub const F_RA: usize = 56;
+pub const F_RB: usize = 57;
+pub const F_RS: usize = 58;
+pub const F_RN: usize = 59;
+pub const E1_A: usize = 60;
+pub const E1_H: usize = 61;
+pub const E1_D: usize = 62;
+pub const E1_S: usize = 63;
+pub const E1_R: usize = 64;
+pub const E2_A: usize = 65;
+pub const E2_H: usize = 66;
+pub const E2_D: usize = 67;
+pub const E2_S: usize = 68;
+pub const E2_R: usize = 69;
+pub const E3_A: usize = 70;
+pub const E3_H: usize = 71;
+pub const E3_D: usize = 72;
+pub const E3_S: usize = 73;
+pub const E3_R: usize = 74;
+pub const L1_SHAPE: usize = 75;
+pub const L1_RATE: usize = 76;
+pub const L1_SYNC: usize = 77;
+pub const L1_TRIG: usize = 78;
+pub const L1_FADE: usize = 79;
+pub const L2_SHAPE: usize = 80;
+pub const L2_RATE: usize = 81;
+pub const L2_SYNC: usize = 82;
+pub const L2_TRIG: usize = 83;
+pub const L2_FADE: usize = 84;
+pub const L3_SHAPE: usize = 85;
+pub const L3_RATE: usize = 86;
+pub const L3_SYNC: usize = 87;
+pub const L3_TRIG: usize = 88;
+pub const L3_FADE: usize = 89;
+pub const L4_SHAPE: usize = 90;
+pub const L4_RATE: usize = 91;
+pub const L4_SYNC: usize = 92;
+pub const L4_TRIG: usize = 93;
+pub const L4_FADE: usize = 94;
+pub const M1_SRC: usize = 95;
+pub const M1_DST: usize = 96;
+pub const M1_AMT: usize = 97;
+pub const M2_SRC: usize = 98;
+pub const M2_DST: usize = 99;
+pub const M2_AMT: usize = 100;
+pub const M3_SRC: usize = 101;
+pub const M3_DST: usize = 102;
+pub const M3_AMT: usize = 103;
+pub const M4_SRC: usize = 104;
+pub const M4_DST: usize = 105;
+pub const M4_AMT: usize = 106;
+pub const M5_SRC: usize = 107;
+pub const M5_DST: usize = 108;
+pub const M5_AMT: usize = 109;
+pub const M6_SRC: usize = 110;
+pub const M6_DST: usize = 111;
+pub const M6_AMT: usize = 112;
+pub const M7_SRC: usize = 113;
+pub const M7_DST: usize = 114;
+pub const M7_AMT: usize = 115;
+pub const M8_SRC: usize = 116;
+pub const M8_DST: usize = 117;
+pub const M8_AMT: usize = 118;
+pub const D_ON: usize = 119;
+pub const D_TYPE: usize = 120;
+pub const D_DRIVE: usize = 121;
+pub const D_MIX: usize = 122;
+pub const C_ON: usize = 123;
+pub const C_RATE: usize = 124;
+pub const C_DEPTH: usize = 125;
+pub const C_DELAY: usize = 126;
+pub const C_MIX: usize = 127;
+pub const DL_ON: usize = 128;
+pub const DL_TIME: usize = 129;
+pub const DL_SYNC: usize = 130;
+pub const DL_FB: usize = 131;
+pub const DL_TONE: usize = 132;
+pub const DL_MIX: usize = 133;
+pub const DL_PP: usize = 134;
+pub const R_ON: usize = 135;
+pub const R_SIZE: usize = 136;
+pub const R_DAMP: usize = 137;
+pub const R_MIX: usize = 138;
+pub const CH_MODE: usize = 139;
+pub const CH_SCALE: usize = 140;
+pub const CH_DEG: usize = 141;
+pub const CH_QUAL: usize = 142;
+pub const CH_EXT: usize = 143;
+pub const CH_INV: usize = 144;
+pub const CH_OPEN: usize = 145;
+pub const CH_BASS: usize = 146;
+pub const CH_LATCH: usize = 147;
+pub const PR_PAT: usize = 148;
+pub const PR_LEN: usize = 149;
+pub const PR_S1: usize = 150;
+pub const PR_S2: usize = 151;
+pub const PR_S3: usize = 152;
+pub const PR_S4: usize = 153;
+pub const AR_ON: usize = 154;
+pub const AR_PAT: usize = 155;
+pub const AR_RATE: usize = 156;
+pub const AR_OCT: usize = 157;
+pub const AR_GATE: usize = 158;
+pub const AR_SWING: usize = 159;
+pub const AR_INVM: usize = 160;
+pub const AR_LATCH: usize = 161;
+pub const AR_ACC: usize = 162;
+pub const HUM_TIME: usize = 163;
+pub const HUM_VEL: usize = 164;
+pub const HUM_GATE: usize = 165;
+pub const DR_RUN: usize = 166;
+pub const DR_VOL: usize = 167;
+pub const DR_SWING: usize = 168;
+pub const DR_KIT: usize = 169;
+pub const DR_ROOM: usize = 170;
+pub const DR_T1: usize = 171;
+pub const DR_V1: usize = 172;
+pub const DR_M1: usize = 173;
+pub const DR_TUNE1: usize = 174;
+pub const DR_DEC1: usize = 175;
+pub const DR_T2: usize = 176;
+pub const DR_V2: usize = 177;
+pub const DR_M2: usize = 178;
+pub const DR_TUNE2: usize = 179;
+pub const DR_DEC2: usize = 180;
+pub const DR_T3: usize = 181;
+pub const DR_V3: usize = 182;
+pub const DR_M3: usize = 183;
+pub const DR_TUNE3: usize = 184;
+pub const DR_DEC3: usize = 185;
+pub const DR_T4: usize = 186;
+pub const DR_V4: usize = 187;
+pub const DR_M4: usize = 188;
+pub const DR_TUNE4: usize = 189;
+pub const DR_DEC4: usize = 190;
+pub const DR_T5: usize = 191;
+pub const DR_V5: usize = 192;
+pub const DR_M5: usize = 193;
+pub const DR_TUNE5: usize = 194;
+pub const DR_DEC5: usize = 195;
+pub const DR_T6: usize = 196;
+pub const DR_V6: usize = 197;
+pub const DR_M6: usize = 198;
+pub const DR_TUNE6: usize = 199;
+pub const DR_DEC6: usize = 200;
+pub const DR_T7: usize = 201;
+pub const DR_V7: usize = 202;
+pub const DR_M7: usize = 203;
+pub const DR_TUNE7: usize = 204;
+pub const DR_DEC7: usize = 205;
+pub const DR_T8: usize = 206;
+pub const DR_V8: usize = 207;
+pub const DR_M8: usize = 208;
+pub const DR_TUNE8: usize = 209;
+pub const DR_DEC8: usize = 210;
+pub const LP_BARS: usize = 211;
+pub const LP_VOL: usize = 212;
+pub const PARAM_COUNT: usize = 213;
 
 pub static PARAMS: [ParamDef; PARAM_COUNT] = [
     ParamDef { key: "MASTER", name: "Master", min: 0.0, max: 1.0, def: 0.7, kind: Kind::Lin, unit: Unit::Pct },
@@ -302,6 +307,9 @@ pub static PARAMS: [ParamDef; PARAM_COUNT] = [
     ParamDef { key: "GLIDE", name: "Glide", min: 0.001, max: 2.0, def: 0.001, kind: Kind::Exp, unit: Unit::Sec },
     ParamDef { key: "BEND", name: "Bend Range", min: 0.0, max: 24.0, def: 2.0, kind: Kind::Int, unit: Unit::Semi },
     ParamDef { key: "BPM", name: "BPM", min: 40.0, max: 240.0, def: 120.0, kind: Kind::Lin, unit: Unit::Bpm },
+    ParamDef { key: "TRANSPOSE", name: "Transpose", min: -24.0, max: 24.0, def: 0.0, kind: Kind::Int, unit: Unit::Semi },
+    ParamDef { key: "KEY_ROOT", name: "Key", min: 0.0, max: 11.0, def: 0.0, kind: Kind::Enum(&NOTE_NAMES), unit: Unit::None },
+    ParamDef { key: "KEY_SCALE", name: "Key Lock", min: 0.0, max: 2.0, def: 0.0, kind: Kind::Enum(&KEY_SCALES), unit: Unit::None },
     ParamDef { key: "A_ON", name: "On", min: 0.0, max: 1.0, def: 1.0, kind: Kind::Bool, unit: Unit::None },
     ParamDef { key: "A_WT", name: "Wavetable", min: 0.0, max: 15.0, def: 0.0, kind: Kind::Enum(&WT_NAMES), unit: Unit::None },
     ParamDef { key: "A_POS", name: "WT Pos", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Lin, unit: Unit::Pct },
@@ -551,14 +559,50 @@ pub const SYNC_BEATS: [f32; 12] = [0.0, 4.0, 2.0, 1.0, 0.5, 0.25, 2.0 / 3.0, 1.0
 
 /// Parameter store shared between UI / MIDI threads and the audio thread.
 /// Values are f32 bit patterns in atomics: lock-free and wait-free on every platform we ship.
-pub struct ParamStore { v: Vec<AtomicU32> }
+pub struct ParamStore {
+    v: Vec<AtomicU32>,
+    /// v10 seqlock generation: odd while a whole-patch write (preset load / reset) is in progress.
+    gen: AtomicU32,
+    /// v10: tempo is frozen while a loop exists (the recorded audio has a fixed length).
+    bpm_lock: AtomicU32,
+}
 impl ParamStore {
-    pub fn new() -> Self { ParamStore { v: PARAMS.iter().map(|p| AtomicU32::new(p.def.to_bits())).collect() } }
+    pub fn new() -> Self { ParamStore { v: PARAMS.iter().map(|p| AtomicU32::new(p.def.to_bits())).collect(), gen: AtomicU32::new(0), bpm_lock: AtomicU32::new(0) } }
     #[inline] pub fn get(&self, i: usize) -> f32 { f32::from_bits(self.v[i].load(Ordering::Relaxed)) }
-    #[inline] pub fn set(&self, i: usize, x: f32) { self.v[i].store(PARAMS[i].clamp(x).to_bits(), Ordering::Relaxed) }
+    #[inline] pub fn set(&self, i: usize, x: f32) {
+        // v10: a frozen tempo ignores every writer (sliders, tap, presets, Random) in one place
+        if i == BPM && self.bpm_lock.load(Ordering::Relaxed) != 0 { return; }
+        self.v[i].store(PARAMS[i].clamp(x).to_bits(), Ordering::Relaxed)
+    }
+    pub fn set_bpm_lock(&self, on: bool) { self.bpm_lock.store(on as u32, Ordering::Relaxed); }
+    pub fn bpm_locked(&self) -> bool { self.bpm_lock.load(Ordering::Relaxed) != 0 }
+    /// v10: whole-patch writers bracket their stores so the audio thread never plays half of the old preset
+    /// and half of the new one (seqlock; single writer = the UI thread).
+    fn begin_write(&self) { self.gen.fetch_add(1, Ordering::Relaxed); std::sync::atomic::fence(Ordering::Release); }
+    fn end_write(&self) { self.gen.fetch_add(1, Ordering::Release); }
+    /// Lock-free, allocation-free consistent copy of all parameters for the audio thread.
+    /// Returns false (and leaves `out` untouched) if a patch write is in progress; the caller keeps its last values.
+    pub fn read_consistent(&self, out: &mut [f32]) -> bool {
+        for _ in 0..4 {
+            let g1 = self.gen.load(Ordering::Acquire);
+            if g1 & 1 == 1 { return false; }
+            for (i, o) in out.iter_mut().enumerate().take(PARAM_COUNT) { *o = f32::from_bits(self.v[i].load(Ordering::Relaxed)); }
+            std::sync::atomic::fence(Ordering::Acquire);
+            if self.gen.load(Ordering::Relaxed) == g1 { return true; }
+        }
+        false
+    }
     pub fn snapshot(&self) -> Vec<f32> { (0..PARAM_COUNT).map(|i| self.get(i)).collect() }
-    pub fn load(&self, vals: &[f32]) { for (i, v) in vals.iter().enumerate().take(PARAM_COUNT) { self.set(i, *v); } }
-    pub fn reset(&self) { for i in 0..PARAM_COUNT { self.set(i, PARAMS[i].def); } }
+    pub fn load(&self, vals: &[f32]) {
+        self.begin_write();
+        for (i, v) in vals.iter().enumerate().take(PARAM_COUNT) { self.set(i, *v); }
+        self.end_write();
+    }
+    pub fn reset(&self) {
+        self.begin_write();
+        for i in 0..PARAM_COUNT { self.set(i, PARAMS[i].def); }
+        self.end_write();
+    }
 }
 pub fn default_patch() -> Vec<f32> { PARAMS.iter().map(|p| p.def).collect() }
 pub fn index_of(key: &str) -> Option<usize> { PARAMS.iter().position(|p| p.key == key) }

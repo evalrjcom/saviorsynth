@@ -5,7 +5,7 @@
 use crate::fx::{flush, tanh_fast, Fx};
 use crate::params::*;
 use crate::drums::Drums;
-use crate::looper::{Cmd as LoopCmd, Looper};
+use crate::looper::{Cmd as LoopCmd, LState, Looper};
 use crate::perform::Performer;
 use crate::shared::{Event, Shared, SCOPE_LEN};
 use crate::wavetable::{WaveBank, N_FRAMES, TABLE_SIZE};
@@ -435,6 +435,10 @@ pub struct Engine {
     shared: Arc<Shared>,
     bank: Arc<WaveBank>,
     snap: Vec<f32>,
+    /// v10: last consistent parameter targets (kept when a preset write is in flight)
+    target: Vec<f32>,
+    /// v10: sounding note chosen for each incoming key (so NoteOff releases what NoteOn started, even if Transpose changed meanwhile)
+    nmap: [u8; 128],
     voices: Vec<Voice>,
     fx: Fx,
     glob_lfo: [f32; 4],
@@ -457,11 +461,30 @@ pub struct Engine {
     if a < 0.8 { x } else { x.signum() * (0.8 + 0.2 * tanh_fast((a - 0.8) * 5.0)) }
 }
 
+const NM_NONE: u8 = 255; // no NoteOn recorded for this key
+const NM_DROP: u8 = 254; // the note fell outside 0..127 after Transpose and was ignored
+const MAJOR: [bool; 12] = [true, false, true, false, true, true, false, true, false, true, false, true];
+const MINOR: [bool; 12] = [true, false, true, true, false, true, false, true, true, false, true, false];
+
 impl Engine {
+    /// v10: Key Lock (snap a played note down to the nearest scale tone) first, then Transpose.
+    /// Chords, progressions and arps are built from the *mapped* note, so they follow both.
+    fn map_note(&self, n: u8) -> Option<u8> {
+        let mut m = n as i32;
+        let sc = (self.snap[KEY_SCALE] as usize).min(2);
+        if sc > 0 {
+            let mask = if sc == 1 { &MAJOR } else { &MINOR };
+            let root = self.snap[KEY_ROOT] as i32;
+            for _ in 0..12 { if mask[(m - root).rem_euclid(12) as usize] { break; } m -= 1; }
+        }
+        m += self.snap[TRANSPOSE] as i32;
+        if (0..=127).contains(&m) { Some(m as u8) } else { None }
+    }
+
     pub fn new(sr: f32, shared: Arc<Shared>, bank: Arc<WaveBank>) -> Engine {
         let snap = shared.params.snapshot();
         Engine {
-            sr, shared, bank, snap,
+            sr, shared, bank, target: snap.clone(), nmap: [NM_NONE; 128], snap,
             voices: (0..MAX_VOICES).map(|i| Voice::new(0x9E3779B9u32.wrapping_mul(i as u32 + 1))).collect(),
             fx: Fx::new(sr), glob_lfo: [0.0; 4],
             stack: Vec::with_capacity(64), perf: Performer::new(), drums: Drums::new(), looper: Looper::new(sr), perf_act: false, latch: false, sustain: false, last_pitch: 60.0, age: 0, bend_s: 0.0,
@@ -592,13 +615,28 @@ impl Engine {
         if self.shared.dropped.swap(0, Ordering::Relaxed) > 0 {
             // discard the stale backlog too: its NoteOns have lost their NoteOffs, replaying them would re-hang the notes
             while self.shared.events.pop().is_some() {}
-            self.perf.reset(); self.all_off();
+            self.nmap = [NM_NONE; 128]; self.perf.reset(); self.all_off();
         }
         for _ in 0..128 {
             match self.shared.events.pop() {
-                Some(Event::NoteOn(n, v)) => { self.perf.track_on(n, v, self.latch); if !self.perf_act { self.note_on(n, v); } }
-                Some(Event::NoteOff(n)) => { self.perf.track_off(n, self.latch); if !self.perf_act { self.note_off(n); } }
-                Some(Event::AllOff) => { self.perf.reset(); self.all_off(); }
+                Some(Event::NoteOn(n, v)) => {
+                    // v10: remember what this key turned into; a repeated NoteOn (no NoteOff between) first releases the old mapping
+                    let k = (n as usize).min(127);
+                    let old = self.nmap[k];
+                    if old < NM_DROP && Some(old) != self.map_note(n) { self.perf.track_off(old, self.latch); if !self.perf_act { self.note_off(old); } }
+                    match self.map_note(n) {
+                        Some(m) => { self.nmap[k] = m; self.perf.track_on(m, v, self.latch); if !self.perf_act { self.note_on(m, v); } }
+                        None => self.nmap[k] = NM_DROP,
+                    }
+                }
+                Some(Event::NoteOff(n)) => {
+                    let k = (n as usize).min(127);
+                    let m = std::mem::replace(&mut self.nmap[k], NM_NONE);
+                    if m == NM_DROP { continue; }
+                    let m = if m == NM_NONE { n } else { m };
+                    self.perf.track_off(m, self.latch); if !self.perf_act { self.note_off(m); }
+                }
+                Some(Event::AllOff) => { self.nmap = [NM_NONE; 128]; self.perf.reset(); self.all_off(); }
                 // AUDIT: a preset change used to call all_off(), which also cleared the sustain-pedal state while the pedal was still down
                 Some(Event::SoundChange) => { self.release_voices(); if self.perf_act { self.perf.resync(); } }
                 Some(Event::Sustain(b)) => self.set_sustain(b),
@@ -610,8 +648,10 @@ impl Engine {
     }
 
     fn render_block(&mut self) {
+        // v10: take one consistent copy of the whole parameter set (a preset load in flight keeps last block's values)
+        self.shared.params.read_consistent(&mut self.target);
         for i in 0..PARAM_COUNT {
-            let r = self.shared.params.get(i);
+            let r = self.target[i];
             if PARAMS[i].is_discrete() { self.snap[i] = r; } else { self.snap[i] += (r - self.snap[i]) * SMOOTH; }
         }
         self.drain_events();
@@ -647,6 +687,8 @@ impl Engine {
         }
         self.shared.voices.store(nact, Ordering::Relaxed);
         self.shared.loop_state.store(self.looper.state as u32, Ordering::Relaxed);
+        // v10: tempo is frozen while any loop content exists
+        self.shared.params.set_bpm_lock(self.looper.state != LState::Empty);
         self.shared.loop_pos.store(self.looper.progress().to_bits(), Ordering::Relaxed);
         self.shared.drum_step.store(if self.drums.cur_step >= 0 { self.drums.cur_step as u32 } else { u32::MAX }, Ordering::Relaxed);
         self.fx.begin_block(&self.snap, bpm);

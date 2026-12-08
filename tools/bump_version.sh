@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: tools/bump_version.sh <new-number>     e.g.  tools/bump_version.sh 2   (saviorsynth_v9 -> saviorsynth_v9)
+# Usage: tools/bump_version.sh <new-number>     e.g.  tools/bump_version.sh 2   (saviorsynth_v10 -> saviorsynth_v10)
 # Updates EVERY in-tree reference (Cargo.toml name+version, docs, scripts, doc file names) in one go so nothing is left stale.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,7 +12,8 @@ echo "$OLD_ID -> $NEW_ID"
 FILES=$(grep -rIl --exclude-dir=target --exclude-dir=dist --exclude-dir=.git "$OLD_ID" . || true)
 for f in $FILES; do sed -i "s/$OLD_ID/$NEW_ID/g" "$f"; done
 sed -i "s/^version *= *\"[0-9]*\.\([0-9]*\)\.\([0-9]*\)\"/version = \"${NEW}.0.0\"/" Cargo.toml
-for f in $(find . -path ./target -prune -o -path ./dist -prune -o -name "*${OLD_ID}*" -print); do
+rm -f releases/"${OLD_ID}"_* # binaries of the old version are stale: never rename them into the new version
+for f in $(find . -path ./target -prune -o -path ./dist -prune -o -path ./releases -prune -o -name "*${OLD_ID}*" -print); do
   mv "$f" "${f//$OLD_ID/$NEW_ID}"
 done
 rm -f Cargo.lock.bak

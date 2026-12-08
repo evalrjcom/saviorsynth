@@ -30,5 +30,9 @@ else
 fi
 cp "target/$WIN/release/$NAME.exe" "dist/${NAME}_windows_x64.exe"
 
-ls -la dist
+# publish exactly the binaries just built into releases/ (and remove every other version)
+mkdir -p releases
+find releases -maxdepth 1 -type f \( -name "*_linux_x86_64" -o -name "*_windows_x64.exe" \) -delete
+cp "dist/${NAME}_linux_x86_64" "dist/${NAME}_windows_x64.exe" releases/
+ls -la releases
 echo "built $NAME $VER"

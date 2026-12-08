@@ -153,6 +153,111 @@ mod tests {
         assert_eq!(shared.chord_root.load(Ordering::Relaxed), u32::MAX);
     }
 
+    /// Renders one held note through a fresh engine with the given parameter tweaks.
+    fn render_note(note: u8, tweak: &[(usize, f32)]) -> Vec<f32> {
+        let bank = Arc::new(WaveBank::generate());
+        let shared = Shared::new();
+        let mut v = default_patch();
+        for (i, x) in tweak { v[*i] = *x; }
+        shared.params.load(&v);
+        let mut eng = Engine::new(48000.0, shared.clone(), bank);
+        shared.note_on(note, 100);
+        let mut out = vec![];
+        let mut buf = vec![0.0f32; 2 * 2400];
+        for _ in 0..4 { eng.fill(&mut buf); out.extend_from_slice(&buf); }
+        out
+    }
+    fn same(a: &[f32], b: &[f32]) -> bool { a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4) }
+
+    /// v10: Transpose shifts every incoming note.
+    #[test]
+    fn transpose_shifts_incoming_notes() {
+        let plain = render_note(72, &[]);
+        assert!(plain.iter().any(|x| x.abs() > 0.01));
+        assert!(same(&render_note(60, &[(TRANSPOSE, 12.0)]), &plain), "60 + 12 must sound like 72");
+        assert!(same(&render_note(84, &[(TRANSPOSE, -12.0)]), &plain), "84 - 12 must sound like 72");
+        // out of range after transposing -> ignored (silence), never wrapped or clamped to a wrong pitch
+        assert!(render_note(120, &[(TRANSPOSE, 24.0)]).iter().all(|x| x.abs() < 1e-6));
+    }
+
+    /// v10: Key Lock snaps out-of-key notes down to the scale.
+    #[test]
+    fn key_lock_snaps_to_scale() {
+        let c4 = render_note(60, &[]);
+        // C major: C# -> C
+        assert!(same(&render_note(61, &[(KEY_ROOT, 0.0), (KEY_SCALE, 1.0)]), &c4));
+        // C major: in-key notes unchanged
+        assert!(same(&render_note(60, &[(KEY_ROOT, 0.0), (KEY_SCALE, 1.0)]), &c4));
+        // A minor (root A=9): C is in key; D# (63) -> D (62)
+        assert!(same(&render_note(63, &[(KEY_ROOT, 9.0), (KEY_SCALE, 2.0)]), &render_note(62, &[])));
+    }
+
+    /// v10: a NoteOff releases the note NoteOn actually started, even if Transpose changed while it was held.
+    #[test]
+    fn note_off_survives_transpose_change() {
+        let bank = Arc::new(WaveBank::generate());
+        let shared = Shared::new();
+        let mut v = default_patch();
+        v[TRANSPOSE] = 7.0;
+        shared.params.load(&v);
+        let mut eng = Engine::new(48000.0, shared.clone(), bank);
+        let mut buf = vec![0.0f32; 2 * 4800];
+        shared.note_on(60, 100);
+        for _ in 0..3 { eng.fill(&mut buf); }
+        v[TRANSPOSE] = -5.0; shared.params.load(&v);
+        for _ in 0..3 { eng.fill(&mut buf); }
+        shared.note_off(60);
+        for _ in 0..80 { eng.fill(&mut buf); }
+        assert_eq!(shared.voices.load(Ordering::Relaxed), 0, "note must not hang after Transpose moved");
+    }
+
+    /// v10: the audio thread never sees a half-written preset (seqlock).
+    #[test]
+    fn preset_load_is_atomic_for_the_audio_thread() {
+        let shared = Shared::new();
+        let a = default_patch();
+        let b: Vec<f32> = PARAMS.iter().map(|p| p.clamp((p.min + p.max) * 0.5 + (p.max - p.min) * 0.25)).collect();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let w = { let (sh, a, b, stop) = (shared.clone(), a.clone(), b.clone(), stop.clone());
+            std::thread::spawn(move || { for k in 0..3000 { sh.params.load(if k % 2 == 0 { &b } else { &a }); } stop.store(true, Ordering::Relaxed); }) };
+        let mut out = vec![0.0f32; PARAM_COUNT];
+        let (mut reads, mut mixed) = (0, 0);
+        while !stop.load(Ordering::Relaxed) {
+            if shared.params.read_consistent(&mut out) {
+                reads += 1;
+                let is_a = (0..PARAM_COUNT).all(|i| out[i] == a[i]);
+                let is_b = (0..PARAM_COUNT).all(|i| out[i] == b[i]);
+                if !is_a && !is_b { mixed += 1; }
+            }
+        }
+        w.join().unwrap();
+        assert!(reads > 0);
+        assert_eq!(mixed, 0, "torn preset observed");
+    }
+
+    /// v10: tempo is frozen while a loop exists, and unfreezes after CLEAR.
+    #[test]
+    fn bpm_is_locked_while_a_loop_exists() {
+        let bank = Arc::new(WaveBank::generate());
+        let shared = Shared::new();
+        let mut v = default_patch(); v[BPM] = 100.0;
+        shared.params.load(&v);
+        let mut eng = Engine::new(48000.0, shared.clone(), bank);
+        let mut buf = vec![0.0f32; 2 * 4800];
+        shared.push(crate::shared::Event::Loop(crate::looper::Cmd::RecDub as u8));
+        eng.fill(&mut buf);
+        assert!(shared.params.bpm_locked());
+        shared.params.set(BPM, 180.0);
+        assert_eq!(shared.params.get(BPM), 100.0, "BPM must be frozen");
+        shared.params.load(&{ let mut x = default_patch(); x[BPM] = 150.0; x });
+        assert_eq!(shared.params.get(BPM), 100.0, "a preset load must not change a frozen BPM");
+        shared.push(crate::shared::Event::Loop(crate::looper::Cmd::Clear as u8));
+        for _ in 0..40 { eng.fill(&mut buf); }
+        assert!(!shared.params.bpm_locked());
+        shared.params.set(BPM, 180.0);
+        assert_eq!(shared.params.get(BPM), 180.0);
+    }
+
     /// AUDIT regression: flooding the event queue used to drop NoteOffs silently -> stuck notes.
     /// Now the loss is counted and the engine releases everything.
     #[test]
