@@ -854,6 +854,11 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         Ok(a) => a.info.clone(),
         Err(e) => { let mut t: String = format!("NO AUDIO ({e})").chars().take(52).collect(); t.push('…'); t }
     };
+    // v14: the stream lives in a slot so the UI timer can drop a dead one and re-open the device (see audio::Recovery)
+    let audio_ok = audio_res.is_ok();
+    let audio_slot: Rc<RefCell<Option<audio::AudioHandle>>> = Rc::new(RefCell::new(audio_res.ok()));
+    let recovery = Rc::new(RefCell::new({ let mut r = audio::Recovery::new(); if !audio_ok { r.failed(0.0); } r }));
+    let t0 = std::time::Instant::now();
     let refresh: Refresh = Rc::new(RefCell::new(Vec::new()));
     let c = Ctx { sh: sh.clone(), bank: bank.clone(), refresh: refresh.clone() };
     let hist = Rc::new(RefCell::new(crate::history::History::new(&sh.params.snapshot()))); // v11
@@ -892,7 +897,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     chan_choice.set_value(0);
     { let sh = sh.clone(); chan_choice.set_callback(move |ch| sh.midi_chan.store(ch.value().max(0) as u32, std::sync::atomic::Ordering::Relaxed)); }
     label(1096, 1, 90, 12, "MIDI input", DIM, 9); label(1192, 1, 40, 12, "Chan", DIM, 9);
-    let audio_lbl = label(236, 38, 470, 12, &format!("Audio: {}", audio_info), if audio_res.is_ok() { DIM } else { 0xe05050 }, 9);
+    let audio_lbl = label(236, 38, 470, 12, &format!("Audio: {}", audio_info), if audio_ok { DIM } else { 0xe05050 }, 9);
 
     // v11: undo / redo (also Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z)
     let mut b_undo = button::Button::new(712, 36, 44, 14, "Undo");
@@ -1324,7 +1329,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let mut chord_w = chord_lbl.clone();
         let last_chord = Rc::new(RefCell::new(String::new()));
         let mut audio_lbl = audio_lbl.clone();
-        let audio_dead = Rc::new(Cell::new(false));
+        let (audio_slot_t, recovery_t, bank_t) = (audio_slot.clone(), recovery.clone(), bank.clone());
         let (hist_t, mut bu, mut br) = (hist.clone(), b_undo.clone(), b_redo.clone());
         let (browser_t, refresh_t) = (browser.clone(), refresh.clone());
         app::add_timeout3(0.04, move |h| {
@@ -1343,11 +1348,33 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
             let r = sh.chord_root.load(std::sync::atomic::Ordering::Relaxed);
             let name = if r == u32::MAX { String::new() } else { crate::perform::chord_name(r as i32, sh.chord_mask.load(std::sync::atomic::Ordering::Relaxed)) };
             if *last_chord.borrow() != name { chord_w.set_label(&name); chord_w.redraw(); *last_chord.borrow_mut() = name; }
-            // AUDIT: device lost / stream died -> say so instead of staying silently mute
-            if !audio_dead.get() && sh.audio_err.load(std::sync::atomic::Ordering::Relaxed) != 0 {
-                audio_dead.set(true);
-                audio_lbl.set_label("AUDIO ERROR: the output device stopped - check the device and restart the app");
-                audio_lbl.set_label_color(col(0xe05050)); audio_lbl.redraw();
+            // v14: device lost / stream died -> drop it, tell the user, and keep trying to re-open the output
+            {
+                let now = t0.elapsed().as_secs_f64();
+                let mut slot = audio_slot_t.borrow_mut();
+                let mut rec = recovery_t.borrow_mut();
+                if sh.audio_err.load(std::sync::atomic::Ordering::Relaxed) != 0 && slot.is_some() {
+                    *slot = None; // dropping the stream stops the dead callback and frees the old engine
+                    rec.lost(now);
+                    audio_lbl.set_label("AUDIO DEVICE LOST - reconnecting...");
+                    audio_lbl.set_label_color(col(0xe05050)); audio_lbl.redraw();
+                }
+                if slot.is_none() && rec.due(now) {
+                    match audio::start(sh.clone(), bank_t.clone()) {
+                        Ok(a) => {
+                            sh.audio_err.store(0, std::sync::atomic::Ordering::Relaxed);
+                            audio_lbl.set_label(&format!("Audio: {}", a.info));
+                            audio_lbl.set_label_color(col(DIM)); audio_lbl.redraw();
+                            *slot = Some(a); rec.ok();
+                        }
+                        Err(e) => {
+                            let wait = rec.failed(now);
+                            let short: String = e.chars().take(36).collect();
+                            let msg = format!("NO AUDIO ({short}...) - retry in {wait:.0} s");
+                            audio_lbl.set_label(&msg); audio_lbl.set_label_color(col(0xe05050)); audio_lbl.redraw();
+                        }
+                    }
+                }
             }
             scope_w.redraw(); meter_w.redraw(); kbw.redraw();
             if gridw.visible() { gridw.redraw(); loopw.redraw(); }
@@ -1360,7 +1387,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     win.show();
     let _ = &mut kb;
     let _ = app.run();
-    drop(audio_res);
+    drop(audio_slot);
 }
 
 #[cfg(test)]

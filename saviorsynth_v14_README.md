@@ -1,4 +1,4 @@
-# saviorsynth_v13 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v14 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v13_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v13_linux_x86_64 && ./saviorsynth_v13_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v14_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v14_linux_x86_64 && ./saviorsynth_v14_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -77,6 +77,8 @@ The bottom panels sit between your keys and the voices. Play **one key** and the
 | Progression | the key is the tonic; the chord **steps through a progression** (I-IV-V-I, I-V-VI-IV, II-V-I, I-VI-IV-V, VI-IV-I-V, **I-II-IV-I**, I-IV-II-V, I-III-IV-V, I-II-IV-V, I-VII-VI-V, or **Custom** steps 1-4) every `Step Length` (2 bars / 1 bar / 1/2 bar / 1 beat, tempo from `BPM`) |
 
 `Scale`: Major, Minor, Dorian, Mixolydian, Harmonic Minor. `Variation`: Triad, Sus2, Sus4, 6th, 7th (diatonic), Dom 7, 9th, Add9, Power (5th), Octave.
+**Audio device recovery (v14):** if the output device disappears (USB interface unplugged, sleep/wake, device switched in the OS) the status line under the preset bar turns red (*AUDIO DEVICE LOST - reconnecting...*) and the synth keeps trying to re-open the default output with a growing pause (0.5 s, 1, 2, 4, 8 up to 15 s) until it succeeds; there is nothing to restart. The same retry runs if no device was available at start-up. After a reconnect the engine starts fresh: sounding notes are released and a recorded loop is cleared (the parameters, presets and your MIDI mappings are untouched).
+
 **MIDI control (v13):**
 - **MIDI learn:** right-click any knob, slider or on/off button (it gets an orange frame), then move a knob or fader on your controller; the two are bound and the control shows a small `CCn` tag. Right-click again to cancel, `Ctrl`+right-click to remove the mapping. One controller number per parameter; the controller moves the parameter over its full range (and on/off buttons switch at the halfway point).
 - Controllers 0, 1 (mod wheel), 32, 64 (sustain) and 120-127 keep their fixed meaning and cannot be learned. Mappings are saved in `midi_map.txt` in your config folder (`~/.config/saviorsynth` on Linux, `%APPDATA%\saviorsynth` on Windows) by parameter name, so they survive updates.
@@ -146,10 +148,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v13 --list                         list presets
-saviorsynth_v13 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v13 --render all outdir/           render every preset
-saviorsynth_v13 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v14 --list                         list presets
+saviorsynth_v14 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v14 --render all outdir/           render every preset
+saviorsynth_v14 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building

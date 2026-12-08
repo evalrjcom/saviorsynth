@@ -60,3 +60,41 @@ where T: SizedSample + FromSample<f32> {
         None,
     ).map_err(|e| format!("cannot open audio stream: {e}"))
 }
+
+/// v14: retry schedule for re-opening the output device after it was lost (unplugged USB interface, sleep/wake, device
+/// switched in the OS). Exponential back-off 1 s, 2 s, 4 s ... capped at 15 s so a missing device is polled cheaply.
+pub struct Recovery { next: f64, delay: f64 }
+
+impl Recovery {
+    pub fn new() -> Self { Recovery { next: 0.0, delay: 1.0 } }
+    /// Is it time for another attempt at `now` (seconds)?
+    pub fn due(&self, now: f64) -> bool { now >= self.next }
+    /// The stream just died: first retry soon, back-off restarts.
+    pub fn lost(&mut self, now: f64) { self.next = now + 0.5; self.delay = 1.0; }
+    /// An attempt failed: returns the wait until the next one.
+    pub fn failed(&mut self, now: f64) -> f64 { let d = self.delay; self.next = now + d; self.delay = (self.delay * 2.0).min(15.0); d }
+    pub fn ok(&mut self) { self.next = 0.0; self.delay = 1.0; }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn backoff_schedule() {
+        let mut r = Recovery::new();
+        assert!(r.due(0.0));
+        r.lost(10.0);
+        assert!(!r.due(10.2) && r.due(10.5));
+        assert_eq!(r.failed(10.5), 1.0);
+        assert!(!r.due(11.4) && r.due(11.5));
+        assert_eq!(r.failed(11.5), 2.0);
+        assert_eq!(r.failed(13.5), 4.0);
+        assert_eq!(r.failed(17.5), 8.0);
+        assert_eq!(r.failed(25.5), 15.0);
+        assert_eq!(r.failed(40.5), 15.0, "capped");
+        r.ok();
+        assert!(r.due(0.0));
+        r.lost(100.0);
+        assert_eq!(r.failed(100.5), 1.0, "back-off restarts after a new loss");
+    }
+}
