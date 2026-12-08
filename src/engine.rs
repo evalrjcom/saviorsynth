@@ -640,7 +640,7 @@ impl Engine {
                 // AUDIT: a preset change used to call all_off(), which also cleared the sustain-pedal state while the pedal was still down
                 Some(Event::SoundChange) => { self.release_voices(); if self.perf_act { self.perf.resync(); } }
                 Some(Event::Sustain(b)) => self.set_sustain(b),
-                Some(Event::Loop(c)) => if let Some(cmd) = LoopCmd::from_u8(c) { self.looper.command(cmd, self.snap[LP_BARS] as usize, self.snap[BPM], self.sr); },
+                Some(Event::Loop(c)) => if let Some(cmd) = LoopCmd::from_u8(c) { self.looper.command(cmd, self.snap[LP_BARS] as usize, self.snap[BPM], self.sr, self.snap[DR_RUN] >= 0.5); },
                 Some(Event::Drum(t, v)) => { let t = (t as usize).min(7); self.drums.trigger(t, v as f32 / 127.0 * self.snap[DR_V1 + t * 5]); }
                 None => break,
             }
@@ -686,7 +686,7 @@ impl Engine {
             bl = [0.0; BLOCK]; br = [0.0; BLOCK];
         }
         self.shared.voices.store(nact, Ordering::Relaxed);
-        self.shared.loop_state.store(self.looper.state as u32, Ordering::Relaxed);
+        self.shared.loop_state.store(self.looper.ui_state(), Ordering::Relaxed);
         // v10: tempo is frozen while any loop content exists
         self.shared.params.set_bpm_lock(self.looper.state != LState::Empty);
         self.shared.loop_pos.store(self.looper.progress().to_bits(), Ordering::Relaxed);
@@ -697,6 +697,8 @@ impl Engine {
         // drum machine renders into its own block, mixed ahead of the master (it skips the synth FX chain)
         let (mut dl, mut dr) = ([0.0f32; BLOCK], [0.0f32; BLOCK]);
         self.drums.process(&self.snap, bpm, self.sr, &mut dl, &mut dr);
+        // v12: recording is quantized to the drum bar; while the drums are stopped nothing waits for a bar
+        if self.drums.bar_fired || self.snap[DR_RUN] < 0.5 { self.looper.on_bar(); }
         self.looper.background();
         let lvol = self.snap[LP_VOL];
         for i in 0..BLOCK {

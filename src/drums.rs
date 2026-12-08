@@ -257,6 +257,7 @@ pub struct Drums {
     kit: u8,
     pub hits: [u32; TRACKS],
     pub cur_step: i32, // -1 when stopped (for the UI playhead)
+    pub bar_fired: bool, // v12: a new bar (step 0) started in the block just rendered
 }
 
 impl Drums {
@@ -265,7 +266,7 @@ impl Drums {
             room: Room::new(),
             v: std::array::from_fn(|i| Voice::new(0x9E3779B9u32.wrapping_mul(i as u32 + 7))),
             step: 0, beat: 0.0, start: 0.0, running: false, rnd: 0x1234567, pend: [(0, 0, 0.0); 48], npend: 0,
-            kit: 1, hits: [0; TRACKS], cur_step: -1,
+            kit: 1, hits: [0; TRACKS], cur_step: -1, bar_fired: false,
         }
     }
 
@@ -286,6 +287,7 @@ impl Drums {
         let dt = (bpm.clamp(20.0, 300.0) as f64 / 60.0) * BLOCK as f64 / (sr.max(8000.0) as f64);
         self.set_kit(s[DR_KIT] as usize);
         let run = s[DR_RUN] >= 0.5;
+        self.bar_fired = false;
         // humanized hits whose delay elapsed
         let mut i = 0;
         while i < self.npend {
@@ -303,6 +305,7 @@ impl Drums {
                 fired += 1;
                 let bit = self.step % 16;
                 self.cur_step = bit as i32;
+                if bit == 0 { self.bar_fired = true; }
                 for k in 0..TRACKS {
                     let m = s[DR_T1 + k * 5] as u32 as u16;
                     if m & (1 << bit) == 0 || s[DR_M1 + k * 5] >= 0.5 { continue; }

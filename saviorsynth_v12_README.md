@@ -1,4 +1,4 @@
-# saviorsynth_v11 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v12 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v11_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v11_linux_x86_64 && ./saviorsynth_v11_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v12_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v12_linux_x86_64 && ./saviorsynth_v12_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -130,6 +130,7 @@ Switch pages with the `SYNTH` / `DRUMS + LOOP` buttons at the top; the chord/arp
 | UNDO DUB | removes all overdubs, keeps the first take (one level) |
 | CLEAR | empties the loop |
 `Length`: **Free** (press REC again to set the length) or 1 / 2 / 4 / 8 bars (length computed from `BPM`; recording closes by itself).
+**Bar-quantized recording (v12):** while the drum machine is `RUN`ning, `REC` does not start at once: the looper shows **ARMED** and starts exactly on the next drum bar line, so the loop is always bar-aligned with the beat. Pressing `REC` again while armed cancels. In **Free** length the take keeps recording after your second press and closes on the next bar line (shown as *closes at the next bar*), so even free loops are a whole number of bars. With the drums stopped the looper behaves as before (starts immediately), and stopping the drums while armed starts the take immediately — it never waits for a bar that cannot come.
 Maximum loop 32 s; buffers are allocated once at start (about 24 MB at 48 kHz), nothing is allocated on the audio thread.
 Loop seams are cross-faded (128 samples). `Loop Level` sets playback volume.
 
@@ -139,10 +140,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v11 --list                         list presets
-saviorsynth_v11 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v11 --render all outdir/           render every preset
-saviorsynth_v11 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v12 --list                         list presets
+saviorsynth_v12 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v12 --render all outdir/           render every preset
+saviorsynth_v12 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building

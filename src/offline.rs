@@ -258,6 +258,31 @@ mod tests {
         assert_eq!(shared.params.get(BPM), 180.0);
     }
 
+    /// v12: with the drums running, REC is armed and the take starts exactly on the drum downbeat.
+    #[test]
+    fn looper_record_is_quantized_to_the_drum_bar() {
+        let bank = Arc::new(WaveBank::generate());
+        let shared = Shared::new();
+        let mut v = default_patch(); v[DR_RUN] = 1.0; v[BPM] = 120.0; v[LP_BARS] = 1.0;
+        shared.params.load(&v);
+        let mut eng = Engine::new(48000.0, shared.clone(), bank);
+        let mut blk = vec![0.0f32; 2 * 16]; // exactly one render block per fill
+        for _ in 0..3000 { eng.fill(&mut blk); } // drums are somewhere inside the bar
+        shared.push(crate::shared::Event::Loop(crate::looper::Cmd::RecDub as u8));
+        let mut armed = false; let mut started_on_step = None;
+        for _ in 0..(48000 * 3 / 16) {
+            eng.fill(&mut blk);
+            let st = shared.loop_state.load(Ordering::Relaxed);
+            if st == 5 { armed = true; }
+            if st == 1 && started_on_step.is_none() { started_on_step = Some(shared.drum_step.load(Ordering::Relaxed)); break; }
+        }
+        assert!(armed, "REC must wait while the drums run");
+        assert_eq!(started_on_step, Some(0), "recording must begin on the bar downbeat");
+        // it then closes by itself after exactly one bar (2 s) and plays
+        for _ in 0..(48000 * 2 / 16 + 8) { eng.fill(&mut blk); }
+        assert_eq!(shared.loop_state.load(Ordering::Relaxed), 2);
+    }
+
     /// AUDIT regression: flooding the event queue used to drop NoteOffs silently -> stuck notes.
     /// Now the loss is counted and the engine releases everything.
     #[test]
@@ -362,8 +387,10 @@ mod tests {
         let mut eng = Engine::new(48000.0, shared.clone(), bank.clone());
         let mut buf = vec![0.0f32; 2 * 4800];
         eng.fill(&mut buf);
-        shared.push(crate::shared::Event::Loop(0)); // record 1 bar (2 s)
-        for _ in 0..21 { eng.fill(&mut buf); }
+        shared.push(crate::shared::Event::Loop(0)); // v12: arms, starts on the next bar line, then records 1 bar (2 s)
+        eng.fill(&mut buf);
+        assert_eq!(shared.loop_state.load(Ordering::Relaxed), 5, "armed while the drums run");
+        for _ in 0..42 { eng.fill(&mut buf); } // worst case: <2 s waiting + 2 s recording
         assert_eq!(shared.loop_state.load(Ordering::Relaxed), 2, "auto-switched to Play after one bar");
         v[DR_RUN] = 0.0; shared.params.load(&v); // drums off: only the loop is audible now
         for _ in 0..8 { eng.fill(&mut buf); } // let drum tails die

@@ -684,12 +684,12 @@ fn loop_view(sh: Arc<Shared>, x: i32, y: i32, w: i32, h: i32) -> widget::Widget 
     wd.draw(move |w| {
         let st = sh.loop_state.load(std::sync::atomic::Ordering::Relaxed);
         let pos = f32::from_bits(sh.loop_pos.load(std::sync::atomic::Ordering::Relaxed)).clamp(0.0, 1.0);
-        let (txt, c) = match st { 1 => ("RECORDING", 0xe05050), 2 => ("PLAYING", 0x40d080), 3 => ("OVERDUBBING", ACC2), 4 => ("STOPPED", DIM), _ => ("EMPTY - press REC", DIM) };
+        let (txt, c) = match st { 1 => ("RECORDING", 0xe05050), 6 => ("RECORDING - closes at the next bar", 0xe05050), 5 => ("ARMED - starts on the next bar", ACC2), 2 => ("PLAYING", 0x40d080), 3 => ("OVERDUBBING", ACC2), 4 => ("STOPPED", DIM), _ => ("EMPTY - press REC", DIM) };
         draw::set_draw_color(col(BG));
         draw::draw_rounded_rectf(w.x(), w.y(), w.w(), w.h(), 4);
         let fw = (w.w() as f32 * pos) as i32;
-        draw::set_draw_color(col(if st == 1 { 0x6a2a2a } else if st == 3 { 0x6a4a1a } else { 0x1a5a68 }));
-        if st != 0 { draw::draw_rectf(w.x(), w.y(), fw, w.h()); }
+        draw::set_draw_color(col(if st == 1 || st == 6 { 0x6a2a2a } else if st == 3 { 0x6a4a1a } else { 0x1a5a68 }));
+        if st != 0 && st != 5 { draw::draw_rectf(w.x(), w.y(), fw, w.h()); }
         for i in 1..16 { draw::set_draw_color(col(EDGE)); draw::draw_line(w.x() + w.w() * i / 16, w.y(), w.x() + w.w() * i / 16, w.y() + if i % 4 == 0 { w.h() } else { w.h() / 3 }); }
         draw::set_font(Font::HelveticaBold, 13);
         draw::set_draw_color(col(c));
@@ -1074,7 +1074,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         label(520, ly + 24, 100, 11, "LENGTH", DIM, 8); choice(&c, 520, ly + 38, 110, 22, LP_BARS);
         label(650, ly + 24, 100, 11, "LOOP LEVEL", DIM, 8); ctl(&c, 650, ly + 38, 170, 22, LP_VOL, "", Style::HSlider);
         let lv = loop_view(sh.clone(), 20, ly + 84, 1200, 28);
-        label(20, ly + 118, 1200, 26, "REC starts recording at once for the chosen number of bars (length from BPM) and then loops; press REC again to overdub, again to stop overdubbing. In Free length, press REC again to set the loop length. UNDO DUB removes all overdubs. CLEAR empties the loop. While a loop exists the tempo is frozen (orange BPM) so the loop and drums stay in sync.", DIM, 9);
+        label(20, ly + 118, 1200, 26, "REC records the chosen number of bars (length from BPM) and then loops. With the drums RUNning, REC waits (ARMED) and starts exactly on the next bar; in Free length the take then closes on a bar line when you press REC again. press REC again to overdub, again to stop overdubbing. In Free length, press REC again to set the loop length. UNDO DUB removes all overdubs. CLEAR empties the loop. While a loop exists the tempo is frozen (orange BPM) so the loop and drums stay in sync.", DIM, 9);
         (grid, lv)
     };
     g_drum.end();
