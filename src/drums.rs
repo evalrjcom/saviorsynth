@@ -38,6 +38,11 @@ pub static PATTERNS: [Pat; 16] = [
 /// "x..x" -> bit mask (bit 0 = first character). Any char other than '.', ' ' and '-' counts as a hit.
 pub fn mask(s: &str) -> u16 { s.chars().take(16).enumerate().fold(0u16, |m, (i, c)| if matches!(c, '.' | ' ' | '-') { m } else { m | (1 << i) }) }
 pub fn pattern_masks(i: usize) -> [u16; TRACKS] { let p = &PATTERNS[i.min(PATTERNS.len() - 1)]; let mut m = [0u16; TRACKS]; for t in 0..TRACKS { m[t] = mask(p.t[t]); } m }
+/// v16: which entry of the pattern chooser describes these step masks: 0 = custom (edited), 1 = all clear, 2+ = PATTERNS[i-2].
+pub fn match_pattern(m: &[u16; TRACKS]) -> usize {
+    if m.iter().all(|&x| x == 0) { return 1; }
+    (0..PATTERNS.len()).find(|&i| pattern_masks(i) == *m).map_or(0, |i| i + 2)
+}
 
 const TAU: f32 = std::f32::consts::TAU;
 #[inline] fn xorshift(s: &mut u32) -> f32 { let mut x = *s; x ^= x << 13; x ^= x >> 17; x ^= x << 5; *s = x; (x >> 8) as f32 / 8388608.0 - 1.0 }
@@ -271,6 +276,9 @@ impl Drums {
     }
 
     /// Select the kit (index into KIT_NAMES) used for hits triggered from now on.
+    /// v16: position in beats since the drums started (bar-aligned: 4 beats per 16-step bar); None while stopped.
+    pub fn clock(&self) -> Option<f64> { if self.running { Some(self.beat - self.start) } else { None } }
+
     pub fn set_kit(&mut self, k: usize) { self.kit = k.min(KITS.len() - 1) as u8; }
 
     pub fn trigger(&mut self, track: usize, vel: f32) {
@@ -476,5 +484,13 @@ mod tests {
                 std::fs::write(format!("{}/{}_{}.wav", dir, KIT_NAMES[kit].replace(" Kit", ""), NAMES[k].replace(' ', "")), w).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn match_pattern_names_what_the_grid_holds() {
+        assert_eq!(match_pattern(&[0u16; TRACKS]), 1);
+        for i in 0..PATTERNS.len() { assert_eq!(match_pattern(&pattern_masks(i)), i + 2, "pattern {i}"); }
+        let mut m = pattern_masks(0); m[0] ^= 0x8000;
+        assert_eq!(match_pattern(&m), 0, "edited grid is custom");
     }
 }

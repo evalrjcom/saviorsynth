@@ -133,6 +133,8 @@ pub struct Performer {
     pub out: [PEv; MAXOUT], pub nout: usize,
     beat: f64, start: f64, step: u32, cycle: u32, gate_off: f64, running: bool, rnd: u32,
     pub info_root: i32, pub info_mask: u32,  // for the UI chord display (-1 = none)
+    /// v16: external beat clock (the drum machine's bar-aligned position, set by the engine each block; None = free-running)
+    pub sync: Option<f64>, synced: bool,
 }
 
 impl Performer {
@@ -141,7 +143,7 @@ impl Performer {
             held: [(0, 0); MAXKEYS], nheld: 0, src: [(0, 0); MAXKEYS], nsrc: 0,
             owned: [0; 64], nowned: 0, ovel: 100, pend: [(0, 0, 0); 64], npend: 0, out: [PEv::default(); MAXOUT], nout: 0,
             beat: 0.0, start: 0.0, step: 0, cycle: 0, gate_off: -1.0, running: false, rnd: 0x2545F491,
-            info_root: -1, info_mask: 0,
+            info_root: -1, info_mask: 0, sync: None, synced: false,
         }
     }
     pub fn held(&self) -> &[(u8, u8)] { &self.held[..self.nheld] }
@@ -243,11 +245,25 @@ impl Performer {
             if self.pend[i].0 <= 0 { let (_, n, v) = self.pend[i]; self.pend.copy_within(i + 1..self.npend, i); self.npend -= 1; self.emit(true, n as i32, v); } else { i += 1; }
         }
         let dt = (bpm.clamp(20.0, 300.0) as f64 / 60.0) * BLOCK_SAMPLES / (sr.max(8000.0) as f64);
+        // v16: lock to the drum clock. Gaining / losing it (drums started or stopped) re-anchors the stage on the next grid line;
+        // while locked the beat IS the drum beat, so the two share one clock and cannot drift apart (latched or not).
+        let ext = self.sync.take();
+        if ext.is_some() != self.synced { self.synced = ext.is_some(); self.running = false; self.gate_off = -1.0; }
+        if let Some(c) = ext { self.beat = c; }
         if (mode == 0 && !arp) || self.nsrc == 0 {
             self.release_owned(); self.running = false; self.beat += dt; self.info_root = -1; return self.nout;
         }
-        if !self.running { self.running = true; self.start = self.beat; self.step = 0; self.cycle = 0; self.gate_off = -1.0; }
+        if !self.running {
+            self.running = true; self.start = self.beat; self.step = 0; self.cycle = 0; self.gate_off = -1.0;
+            if self.synced {
+                // auto-quantize the start: progression -> its chord length (max 1 bar), arp -> its step grid; plain chords start at once
+                let q = if mode == 3 { PROG_BEATS[(s[PR_LEN] as usize).min(3)].min(4.0) } else if arp { ARP_BEATS[(s[AR_RATE] as usize).min(7)] } else { 0.0 };
+                if q > 0.0 { self.start = (self.beat / q - 1e-9).ceil().max(0.0) * q; }
+            }
+        }
         let end = self.beat + dt;
+        // waiting for the quantized start: stay silent (and keep nothing sounding) until the grid line arrives
+        if self.synced && self.start >= end { self.release_owned(); self.beat = end; return self.nout; }
 
         // progression: chord degree follows elapsed beats since the first key went down
         let mut deg = (s[CH_DEG] as usize).min(6);
@@ -468,5 +484,54 @@ mod tests {
             assert!(vels.len() > 2, "velocities should vary: {vels:?}");
             assert_eq!(p.nowned, 0);
         }
+    }
+
+    /// v16: locked to an external (drum) clock the arp starts on its next grid line and every note stays on that grid.
+    #[test]
+    fn arp_follows_external_clock_and_quantizes_start() {
+        let mut s = snap();
+        set(&mut s, AR_ON, 1.0); set(&mut s, AR_RATE, 0.0); // 1/4 notes -> one note per beat
+        let (bpm, sr) = (120.0f32, 48000.0f32);
+        let dt = (bpm as f64 / 60.0) * BLOCK_SAMPLES / sr as f64;
+        let mut p = Performer::new();
+        p.track_on(60, 100, false);
+        let mut c = 0.37f64; // drums have been running for a while: we join mid-beat
+        let (mut ons, mut first) = (0, None);
+        for _ in 0..(40.0 / dt) as usize {
+            p.sync = Some(c);
+            let n = p.process(&s, bpm, sr);
+            for e in &p.out[..n] {
+                if e.on {
+                    ons += 1;
+                    let (a, b) = (c, c + dt);
+                    assert!(b.floor() > a.floor() || (a - a.round()).abs() < 1e-9, "note-on off the beat grid at {a}");
+                    if first.is_none() { first = Some(c); }
+                }
+            }
+            c += dt;
+        }
+        assert!(first.unwrap() >= 1.0 - dt, "must wait for the next beat line, started at {:?}", first);
+        assert!((38..=41).contains(&ons), "one note per beat over ~39.6 beats, got {ons}");
+    }
+
+    /// v16: a progression waits for its chord-length boundary (a bar for long steps) before the first chord sounds.
+    #[test]
+    fn progression_starts_on_bar_when_synced() {
+        let mut s = snap();
+        set(&mut s, CH_MODE, 3.0); set(&mut s, PR_LEN, 1.0); // 1 bar per chord
+        let (bpm, sr) = (120.0f32, 48000.0f32);
+        let dt = (bpm as f64 / 60.0) * BLOCK_SAMPLES / sr as f64;
+        let mut p = Performer::new();
+        p.track_on(60, 100, true); p.track_off(60, true); // latched
+        let mut c = 5.2f64; // mid-bar
+        let mut first = None;
+        for _ in 0..(8.0 / dt) as usize {
+            p.sync = Some(c);
+            let n = p.process(&s, bpm, sr);
+            if first.is_none() && p.out[..n].iter().any(|e| e.on) { first = Some(c); }
+            c += dt;
+        }
+        let f = first.expect("chord must start");
+        assert!(f >= 8.0 - dt && f < 8.0 + dt, "expected downbeat of next bar (8.0), got {f}");
     }
 }

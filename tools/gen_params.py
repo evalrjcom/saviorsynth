@@ -145,6 +145,10 @@ add("AR_ACC","Accent",0,1,0.3,"Lin","Pct")
 add("HUM_TIME","Humanize Time",0,1,0,"Lin","Pct")
 add("HUM_VEL","Humanize Velocity",0,1,0,"Lin","Pct")
 add("HUM_GATE","Humanize Gate",0,1,0,"Lin","Pct")
+# ---- v16: split keyboard (session-level): keys below the split point feed chord/progression/arp (latchable), keys at/above play a direct lead
+add("SPLIT_ON","Split Keyboard",0,1,0,"Bool")
+add("SPLIT_KEY","Split Point",1,127,60,"Int","Note")
+add("SPLIT_OCT","Lead Octave",-2,2,0,"Int","Oct")
 # ---- drum machine (global, kept across preset changes): 8 tracks x 16 steps, step masks are bit fields (bit 0 = step 1)
 DRUMS = ["Kick","Snare","Clap","Hat C","Hat O","Tom","Rim","Perc"]
 add("DR_RUN","Drums",0,1,0,"Bool")
@@ -152,6 +156,7 @@ add("DR_VOL","Drum Vol",0,1,0.8,"Lin","Pct")
 add("DR_SWING","Drum Swing",0,0.6,0,"Lin","Pct")
 add("DR_KIT","Drum Kit",0,8,1,en("DRUM_KITS"))
 add("DR_ROOM","Drum Room",0,1,0.15,"Lin","Pct")
+add("DR_SYNC","Sync Arp/Chords to Drums",0,1,1,"Bool")  # v16: performer follows the drum clock and auto-quantizes its start
 for i,n in enumerate(DRUMS,1):
     add("DR_T%d"%i,n+" Steps",0,65535,0,"Int","Int")
     add("DR_V%d"%i,n+" Vol",0,1,0.8,"Lin","Pct")
@@ -172,7 +177,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind { Lin, Exp, Int, Enum(&'static [&'static str]), Bool }
 #[derive(Clone, Copy, PartialEq)]
-pub enum Unit { None, Pct, Signed, Hz, Sec, Cents, Semi, Oct, Ms, Bpm, Int }
+pub enum Unit { None, Pct, Signed, Hz, Sec, Cents, Semi, Oct, Ms, Bpm, Int, Note }
 
 pub struct ParamDef {
     pub key: &'static str, pub name: &'static str,
@@ -218,6 +223,7 @@ impl ParamDef {
                 Unit::Ms => format!("{:.1} ms", v),
                 Unit::Bpm => format!("{:.0} bpm", v),
                 Unit::Int => format!("{:.0}", v),
+                Unit::Note => { const N: [&str; 12] = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"]; let n = (v.round().max(0.0) as i32).min(127); format!("{}{}", N[(n % 12) as usize], n / 12 - 1) }
                 Unit::None => format!("{:.2}", v),
             },
         }

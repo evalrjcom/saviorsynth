@@ -283,6 +283,45 @@ mod tests {
         assert_eq!(shared.loop_state.load(Ordering::Relaxed), 2);
     }
 
+    /// v16: split keyboard - the upper zone is a plain lead (never touches chord/arp), the lower zone feeds the stage,
+    /// the lead octave shifts only the lead, and a latched chord keeps going while lead notes come and go.
+    #[test]
+    fn split_keyboard_routes_lead_and_chords() {
+        let plain72 = render_note(72, &[]);
+        let plain48 = render_note(48, &[]);
+        let split = [(SPLIT_ON, 1.0), (SPLIT_KEY, 60.0)];
+        let mut t = split.to_vec(); t.push((CH_MODE, 3.0));
+        assert!(same(&render_note(72, &t), &plain72), "lead zone plays the note directly even while the progression stage is on");
+        assert!(!same(&render_note(48, &t), &plain48), "lower zone goes through the chord stage");
+        let mut o = split.to_vec(); o.push((SPLIT_OCT, -1.0));
+        assert!(same(&render_note(72, &o), &render_note(60, &[])), "lead octave -1: 72 sounds as 60");
+        assert!(same(&render_note(48, &o), &plain48), "lower zone is not octave shifted");
+        assert!(same(&render_note(72, &[(SPLIT_ON, 0.0), (SPLIT_OCT, -1.0)]), &plain72), "split off: no zones, no shift");
+    }
+
+    #[test]
+    fn latched_chord_survives_lead_notes() {
+        let run = |with_lead: bool| -> u32 {
+            let bank = Arc::new(WaveBank::generate());
+            let shared = Shared::new();
+            let mut v = default_patch();
+            v[SPLIT_ON] = 1.0; v[SPLIT_KEY] = 60.0; v[CH_MODE] = 1.0; v[CH_LATCH] = 1.0; v[DR_SYNC] = 0.0;
+            shared.params.load(&v);
+            let mut eng = Engine::new(48000.0, shared.clone(), bank);
+            let mut buf = vec![0.0f32; 2 * 4800];
+            shared.note_on(48, 100); for _ in 0..3 { eng.fill(&mut buf); }
+            shared.note_off(48);     for _ in 0..3 { eng.fill(&mut buf); } // latched: chord keeps sounding
+            if with_lead {
+                for n in [72u8, 76, 79, 48 + 24] { shared.note_on(n, 100); for _ in 0..2 { eng.fill(&mut buf); } shared.note_off(n); }
+            }
+            for _ in 0..40 { eng.fill(&mut buf); } // lead releases decay away
+            shared.voices.load(Ordering::Relaxed)
+        };
+        let base = run(false);
+        assert!(base >= 3, "latched chord must still sound, voices = {base}");
+        assert_eq!(run(true), base, "lead notes must neither cut the latched chord nor stick");
+    }
+
     /// v15: a morph between two real presets renders cleanly; the ends are identical to the source presets.
     #[test]
     fn morphed_patch_renders_and_ends_match_the_sources() {
@@ -387,7 +426,7 @@ mod tests {
                 }
                 shared.push(crate::shared::Event::AllOff);
                 // envelope release can legitimately be several seconds (max release x ~1.7 to fall below the floor)
-                for _ in 0..4000 { eng.fill(&mut buf); }
+                for _ in 0..4000usize.max((18.0 * sr / 480.0) as usize) { eng.fill(&mut buf); } // >= 18 s whatever the sample rate
                 assert_eq!(shared.voices.load(Ordering::Relaxed), 0, "stuck voices sr={sr} round={round}");
             }
         }

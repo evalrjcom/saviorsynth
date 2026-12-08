@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind { Lin, Exp, Int, Enum(&'static [&'static str]), Bool }
 #[derive(Clone, Copy, PartialEq)]
-pub enum Unit { None, Pct, Signed, Hz, Sec, Cents, Semi, Oct, Ms, Bpm, Int }
+pub enum Unit { None, Pct, Signed, Hz, Sec, Cents, Semi, Oct, Ms, Bpm, Int, Note }
 
 pub struct ParamDef {
     pub key: &'static str, pub name: &'static str,
@@ -51,6 +51,7 @@ impl ParamDef {
                 Unit::Ms => format!("{:.1} ms", v),
                 Unit::Bpm => format!("{:.0} bpm", v),
                 Unit::Int => format!("{:.0}", v),
+                Unit::Note => { const N: [&str; 12] = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"]; let n = (v.round().max(0.0) as i32).min(127); format!("{}{}", N[(n % 12) as usize], n / 12 - 1) }
                 Unit::None => format!("{:.2}", v),
             },
         }
@@ -251,54 +252,58 @@ pub const AR_ACC: usize = 162;
 pub const HUM_TIME: usize = 163;
 pub const HUM_VEL: usize = 164;
 pub const HUM_GATE: usize = 165;
-pub const DR_RUN: usize = 166;
-pub const DR_VOL: usize = 167;
-pub const DR_SWING: usize = 168;
-pub const DR_KIT: usize = 169;
-pub const DR_ROOM: usize = 170;
-pub const DR_T1: usize = 171;
-pub const DR_V1: usize = 172;
-pub const DR_M1: usize = 173;
-pub const DR_TUNE1: usize = 174;
-pub const DR_DEC1: usize = 175;
-pub const DR_T2: usize = 176;
-pub const DR_V2: usize = 177;
-pub const DR_M2: usize = 178;
-pub const DR_TUNE2: usize = 179;
-pub const DR_DEC2: usize = 180;
-pub const DR_T3: usize = 181;
-pub const DR_V3: usize = 182;
-pub const DR_M3: usize = 183;
-pub const DR_TUNE3: usize = 184;
-pub const DR_DEC3: usize = 185;
-pub const DR_T4: usize = 186;
-pub const DR_V4: usize = 187;
-pub const DR_M4: usize = 188;
-pub const DR_TUNE4: usize = 189;
-pub const DR_DEC4: usize = 190;
-pub const DR_T5: usize = 191;
-pub const DR_V5: usize = 192;
-pub const DR_M5: usize = 193;
-pub const DR_TUNE5: usize = 194;
-pub const DR_DEC5: usize = 195;
-pub const DR_T6: usize = 196;
-pub const DR_V6: usize = 197;
-pub const DR_M6: usize = 198;
-pub const DR_TUNE6: usize = 199;
-pub const DR_DEC6: usize = 200;
-pub const DR_T7: usize = 201;
-pub const DR_V7: usize = 202;
-pub const DR_M7: usize = 203;
-pub const DR_TUNE7: usize = 204;
-pub const DR_DEC7: usize = 205;
-pub const DR_T8: usize = 206;
-pub const DR_V8: usize = 207;
-pub const DR_M8: usize = 208;
-pub const DR_TUNE8: usize = 209;
-pub const DR_DEC8: usize = 210;
-pub const LP_BARS: usize = 211;
-pub const LP_VOL: usize = 212;
-pub const PARAM_COUNT: usize = 213;
+pub const SPLIT_ON: usize = 166;
+pub const SPLIT_KEY: usize = 167;
+pub const SPLIT_OCT: usize = 168;
+pub const DR_RUN: usize = 169;
+pub const DR_VOL: usize = 170;
+pub const DR_SWING: usize = 171;
+pub const DR_KIT: usize = 172;
+pub const DR_ROOM: usize = 173;
+pub const DR_SYNC: usize = 174;
+pub const DR_T1: usize = 175;
+pub const DR_V1: usize = 176;
+pub const DR_M1: usize = 177;
+pub const DR_TUNE1: usize = 178;
+pub const DR_DEC1: usize = 179;
+pub const DR_T2: usize = 180;
+pub const DR_V2: usize = 181;
+pub const DR_M2: usize = 182;
+pub const DR_TUNE2: usize = 183;
+pub const DR_DEC2: usize = 184;
+pub const DR_T3: usize = 185;
+pub const DR_V3: usize = 186;
+pub const DR_M3: usize = 187;
+pub const DR_TUNE3: usize = 188;
+pub const DR_DEC3: usize = 189;
+pub const DR_T4: usize = 190;
+pub const DR_V4: usize = 191;
+pub const DR_M4: usize = 192;
+pub const DR_TUNE4: usize = 193;
+pub const DR_DEC4: usize = 194;
+pub const DR_T5: usize = 195;
+pub const DR_V5: usize = 196;
+pub const DR_M5: usize = 197;
+pub const DR_TUNE5: usize = 198;
+pub const DR_DEC5: usize = 199;
+pub const DR_T6: usize = 200;
+pub const DR_V6: usize = 201;
+pub const DR_M6: usize = 202;
+pub const DR_TUNE6: usize = 203;
+pub const DR_DEC6: usize = 204;
+pub const DR_T7: usize = 205;
+pub const DR_V7: usize = 206;
+pub const DR_M7: usize = 207;
+pub const DR_TUNE7: usize = 208;
+pub const DR_DEC7: usize = 209;
+pub const DR_T8: usize = 210;
+pub const DR_V8: usize = 211;
+pub const DR_M8: usize = 212;
+pub const DR_TUNE8: usize = 213;
+pub const DR_DEC8: usize = 214;
+pub const LP_BARS: usize = 215;
+pub const LP_VOL: usize = 216;
+pub const PARAM_COUNT: usize = 217;
 
 pub static PARAMS: [ParamDef; PARAM_COUNT] = [
     ParamDef { key: "MASTER", name: "Master", min: 0.0, max: 1.0, def: 0.7, kind: Kind::Lin, unit: Unit::Pct },
@@ -467,11 +472,15 @@ pub static PARAMS: [ParamDef; PARAM_COUNT] = [
     ParamDef { key: "HUM_TIME", name: "Humanize Time", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Lin, unit: Unit::Pct },
     ParamDef { key: "HUM_VEL", name: "Humanize Velocity", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Lin, unit: Unit::Pct },
     ParamDef { key: "HUM_GATE", name: "Humanize Gate", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Lin, unit: Unit::Pct },
+    ParamDef { key: "SPLIT_ON", name: "Split Keyboard", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Bool, unit: Unit::None },
+    ParamDef { key: "SPLIT_KEY", name: "Split Point", min: 1.0, max: 127.0, def: 60.0, kind: Kind::Int, unit: Unit::Note },
+    ParamDef { key: "SPLIT_OCT", name: "Lead Octave", min: -2.0, max: 2.0, def: 0.0, kind: Kind::Int, unit: Unit::Oct },
     ParamDef { key: "DR_RUN", name: "Drums", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Bool, unit: Unit::None },
     ParamDef { key: "DR_VOL", name: "Drum Vol", min: 0.0, max: 1.0, def: 0.8, kind: Kind::Lin, unit: Unit::Pct },
     ParamDef { key: "DR_SWING", name: "Drum Swing", min: 0.0, max: 0.6, def: 0.0, kind: Kind::Lin, unit: Unit::Pct },
     ParamDef { key: "DR_KIT", name: "Drum Kit", min: 0.0, max: 8.0, def: 1.0, kind: Kind::Enum(&DRUM_KITS), unit: Unit::None },
     ParamDef { key: "DR_ROOM", name: "Drum Room", min: 0.0, max: 1.0, def: 0.15, kind: Kind::Lin, unit: Unit::Pct },
+    ParamDef { key: "DR_SYNC", name: "Sync Arp/Chords to Drums", min: 0.0, max: 1.0, def: 1.0, kind: Kind::Bool, unit: Unit::None },
     ParamDef { key: "DR_T1", name: "Kick Steps", min: 0.0, max: 65535.0, def: 0.0, kind: Kind::Int, unit: Unit::Int },
     ParamDef { key: "DR_V1", name: "Kick Vol", min: 0.0, max: 1.0, def: 0.8, kind: Kind::Lin, unit: Unit::Pct },
     ParamDef { key: "DR_M1", name: "Kick Mute", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Bool, unit: Unit::None },

@@ -169,6 +169,7 @@ struct BlockCtx<'a> {
 struct Voice {
     active: bool, gate: bool, sustained: bool,
     note: u8, vel: f32, age: u64,
+    lead: bool, // v16: started from the split keyboard's lead zone (so a lead NoteOff never releases a same-numbered chord voice)
     pitch: f32,
     env: [Env; 3],
     lfo_ph: [f32; 4], lfo_last: [f32; 4], lfo_cur: [f32; 4], lfo_next: [f32; 4],
@@ -185,7 +186,7 @@ struct Voice {
 impl Voice {
     fn new(seed: u32) -> Voice {
         Voice {
-            active: false, gate: false, sustained: false, note: 60, vel: 1.0, age: 0, pitch: 60.0,
+            active: false, gate: false, sustained: false, lead: false, note: 60, vel: 1.0, age: 0, pitch: 60.0,
             env: [Env::new(); 3],
             lfo_ph: [0.0; 4], lfo_last: [0.0; 4], lfo_cur: [0.0; 4], lfo_next: [0.0; 4],
             t_since: 0.0, rnd: 0.0, rng: seed | 1,
@@ -439,6 +440,8 @@ pub struct Engine {
     target: Vec<f32>,
     /// v10: sounding note chosen for each incoming key (so NoteOff releases what NoteOn started, even if Transpose changed meanwhile)
     nmap: [u8; 128],
+    nzone: [bool; 128], // v16: key went down in the split keyboard's lead zone
+
     voices: Vec<Voice>,
     fx: Fx,
     glob_lfo: [f32; 4],
@@ -484,7 +487,7 @@ impl Engine {
     pub fn new(sr: f32, shared: Arc<Shared>, bank: Arc<WaveBank>) -> Engine {
         let snap = shared.params.snapshot();
         Engine {
-            sr, shared, bank, target: snap.clone(), nmap: [NM_NONE; 128], snap,
+            sr, shared, bank, target: snap.clone(), nmap: [NM_NONE; 128], nzone: [false; 128], snap,
             voices: (0..MAX_VOICES).map(|i| Voice::new(0x9E3779B9u32.wrapping_mul(i as u32 + 1))).collect(),
             fx: Fx::new(sr), glob_lfo: [0.0; 4],
             stack: Vec::with_capacity(64), perf: Performer::new(), drums: Drums::new(), looper: Looper::new(sr), perf_act: false, latch: false, sustain: false, last_pitch: 60.0, age: 0, bend_s: 0.0,
@@ -494,8 +497,8 @@ impl Engine {
 
     fn voice_limit(&self) -> usize { (self.snap[VOICES] as usize).clamp(1, MAX_VOICES) }
 
-    fn pick_voice(&self, limit: usize, note: u8) -> usize {
-        if let Some(i) = (0..limit).find(|&i| self.voices[i].active && self.voices[i].note == note) { return i; }
+    fn pick_voice(&self, limit: usize, note: u8, lead: bool) -> usize {
+        if let Some(i) = (0..limit).find(|&i| self.voices[i].active && self.voices[i].note == note && self.voices[i].lead == lead) { return i; }
         if let Some(i) = (0..limit).find(|&i| !self.voices[i].active) { return i; }
         // steal: quietest releasing voice, else oldest
         let mut best = 0usize; let mut score = f32::MAX;
@@ -507,15 +510,16 @@ impl Engine {
         best
     }
 
-    fn note_on(&mut self, note: u8, vel: u8) {
+    fn note_on(&mut self, note: u8, vel: u8, lead: bool) {
         self.age += 1;
         let glide = self.snap[GLIDE] > 0.0015;
         let start = if glide { self.last_pitch } else { note as f32 };
         let mode = self.snap[MODE] as usize;
         if mode == 0 {
             let limit = self.voice_limit();
-            let i = self.pick_voice(limit, note);
+            let i = self.pick_voice(limit, note, lead);
             self.voices[i].start(note, vel, start, &self.snap, self.age);
+            self.voices[i].lead = lead;
         } else {
             self.stack.retain(|&(n, _)| n != note);
             if self.stack.len() >= 60 { self.stack.remove(0); }
@@ -527,16 +531,17 @@ impl Engine {
             } else {
                 v.start(note, vel, start, &self.snap, age);
             }
+            v.lead = lead;
             for j in 1..MAX_VOICES { if self.voices[j].active && self.voices[j].gate { self.voices[j].release(); } }
         }
         self.last_pitch = note as f32;
     }
 
-    fn note_off(&mut self, note: u8) {
+    fn note_off(&mut self, note: u8, lead: bool) {
         let mode = self.snap[MODE] as usize;
         if mode == 0 {
             for v in self.voices.iter_mut() {
-                if v.active && v.gate && v.note == note {
+                if v.active && v.gate && v.note == note && v.lead == lead {
                     if self.sustain { v.sustained = true; } else { v.release(); }
                 }
             }
@@ -574,15 +579,16 @@ impl Engine {
     }
 
     /// Release every sounding voice but keep the sustain-pedal state (used when the performance stage takes over).
-    fn release_voices(&mut self) {
+    fn release_voices(&mut self, keep_lead: bool) {
         self.stack.clear();
-        for v in self.voices.iter_mut() { if v.active { v.sustained = false; v.release(); } }
+        // v16: when the chord/arp stage takes over, split-keyboard lead notes that are being held keep sounding
+        for v in self.voices.iter_mut() { if v.active && !(keep_lead && v.lead) { v.sustained = false; v.release(); } }
     }
 
     fn apply_perf(&mut self, n: usize) {
         for i in 0..n {
             let e = self.perf.out[i];
-            if e.on { self.note_on(e.note, e.vel); } else { self.note_off(e.note); }
+            if e.on { self.note_on(e.note, e.vel, false); } else { self.note_off(e.note, false); }
         }
     }
 
@@ -594,10 +600,12 @@ impl Engine {
         let latch = (self.snap[AR_ON] >= 0.5 && self.snap[AR_LATCH] >= 0.5) || (self.snap[CH_MODE] >= 0.5 && self.snap[CH_LATCH] >= 0.5);
         if self.latch && !latch { self.perf.unlatch(); }
         self.latch = latch;
-        if act && !self.perf_act { self.release_voices(); }
+        if act && !self.perf_act { self.release_voices(true); }
         let was = self.perf_act;
         self.perf_act = act;
         if act || was || self.perf.info_root >= 0 {
+            // v16: follow the drum machine's beat clock (when it runs) so latched chords / arps cannot drift against it
+            self.perf.sync = if self.snap[DR_SYNC] >= 0.5 { self.drums.clock() } else { None };
             let n = self.perf.process(&self.snap, self.snap[BPM], self.sr);
             self.apply_perf(n);
             let (r, m) = (self.perf.info_root, self.perf.info_mask);
@@ -606,7 +614,7 @@ impl Engine {
         }
         if was && !act {
             // hand the physically held keys back to the voices as ordinary notes
-            for i in 0..self.perf.held().len() { let (k, v) = self.perf.held()[i]; self.note_on(k, v); }
+            for i in 0..self.perf.held().len() { let (k, v) = self.perf.held()[i]; self.note_on(k, v, false); }
         }
     }
 
@@ -615,7 +623,7 @@ impl Engine {
         if self.shared.dropped.swap(0, Ordering::Relaxed) > 0 {
             // discard the stale backlog too: its NoteOns have lost their NoteOffs, replaying them would re-hang the notes
             while self.shared.events.pop().is_some() {}
-            self.nmap = [NM_NONE; 128]; self.perf.reset(); self.all_off();
+            self.nmap = [NM_NONE; 128]; self.nzone = [false; 128]; self.perf.reset(); self.all_off();
         }
         for _ in 0..128 {
             match self.shared.events.pop() {
@@ -623,22 +631,34 @@ impl Engine {
                     // v10: remember what this key turned into; a repeated NoteOn (no NoteOff between) first releases the old mapping
                     let k = (n as usize).min(127);
                     let old = self.nmap[k];
-                    if old < NM_DROP && Some(old) != self.map_note(n) { self.perf.track_off(old, self.latch); if !self.perf_act { self.note_off(old); } }
-                    match self.map_note(n) {
-                        Some(m) => { self.nmap[k] = m; self.perf.track_on(m, v, self.latch); if !self.perf_act { self.note_on(m, v); } }
-                        None => self.nmap[k] = NM_DROP,
+                    if old < NM_DROP { // release the previous mapping of this key in whichever zone it went to
+                        if self.nzone[k] { self.note_off(old, true); }
+                        else if Some(old) != self.map_note(n) { self.perf.track_off(old, self.latch); if !self.perf_act { self.note_off(old, false); } }
+                    }
+                    // v16: split keyboard - decided once per key press and remembered in nzone for the matching NoteOff
+                    let lead = self.snap[SPLIT_ON] >= 0.5 && n as f32 >= self.snap[SPLIT_KEY];
+                    let mapped = self.map_note(n).and_then(|m| if lead { let x = m as i32 + 12 * self.snap[SPLIT_OCT] as i32; if (0..=127).contains(&x) { Some(x as u8) } else { None } } else { Some(m) });
+                    match mapped {
+                        Some(m) => {
+                            self.nmap[k] = m; self.nzone[k] = lead;
+                            if lead { self.note_on(m, v, true); } // lead plays straight on the voices, never through chord/arp/latch
+                            else { self.perf.track_on(m, v, self.latch); if !self.perf_act { self.note_on(m, v, false); } }
+                        }
+                        None => { self.nmap[k] = NM_DROP; self.nzone[k] = false; }
                     }
                 }
                 Some(Event::NoteOff(n)) => {
                     let k = (n as usize).min(127);
                     let m = std::mem::replace(&mut self.nmap[k], NM_NONE);
+                    let lead = std::mem::replace(&mut self.nzone[k], false);
                     if m == NM_DROP { continue; }
+                    if lead { self.note_off(m, true); continue; }
                     let m = if m == NM_NONE { n } else { m };
-                    self.perf.track_off(m, self.latch); if !self.perf_act { self.note_off(m); }
+                    self.perf.track_off(m, self.latch); if !self.perf_act { self.note_off(m, false); }
                 }
-                Some(Event::AllOff) => { self.nmap = [NM_NONE; 128]; self.perf.reset(); self.all_off(); }
+                Some(Event::AllOff) => { self.nmap = [NM_NONE; 128]; self.nzone = [false; 128]; self.nzone = [false; 128]; self.perf.reset(); self.all_off(); }
                 // AUDIT: a preset change used to call all_off(), which also cleared the sustain-pedal state while the pedal was still down
-                Some(Event::SoundChange) => { self.release_voices(); if self.perf_act { self.perf.resync(); } }
+                Some(Event::SoundChange) => { self.release_voices(false); if self.perf_act { self.perf.resync(); } }
                 Some(Event::Sustain(b)) => self.set_sustain(b),
                 Some(Event::Loop(c)) => if let Some(cmd) = LoopCmd::from_u8(c) { self.looper.command(cmd, self.snap[LP_BARS] as usize, self.snap[BPM], self.sr, self.snap[DR_RUN] >= 0.5); },
                 Some(Event::Drum(t, v)) => { let t = (t as usize).min(7); self.drums.trigger(t, v as f32 / 127.0 * self.snap[DR_V1 + t * 5]); }

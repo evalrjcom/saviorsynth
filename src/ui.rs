@@ -38,7 +38,7 @@ fn carries_perf(cat: &str) -> bool { matches!(cat, "Chords" | "Progressions" | "
 /// while a progression/arpeggiator is playing, a plain *instrument* preset keeps the stage and its latched keys, so you
 /// can change sounds without it stopping. Returns true when the performance stage was active (-> soft sound change).
 /// v10: Transpose and Key Lock belong to the player, not the patch: they survive *every* preset load (even Beats / User).
-fn is_session(i: usize) -> bool { let k = PARAMS[i].key; k == "TRANSPOSE" || k == "KEY_ROOT" || k == "KEY_SCALE" }
+fn is_session(i: usize) -> bool { let k = PARAMS[i].key; k == "TRANSPOSE" || k == "KEY_ROOT" || k == "KEY_SCALE" || k.starts_with("SPLIT_") }
 
 /// v15: preset morphing - two captured sounds and the blend position between them.
 #[derive(Default)]
@@ -497,18 +497,22 @@ fn release(sh: &Shared, pressed: &Pressed, n: u8) {
 fn keyboard(sh: Arc<Shared>, pressed: Pressed, x: i32, y: i32, h: i32) -> widget::Widget {
     let mut wd = widget::Widget::new(x, y, KB_WHITES * KEY_W, h, "");
     let (pr, ) = (pressed.clone(), );
+    let sh_d = sh.clone();
     wd.draw(move |w| {
         let (x, y, kh) = (w.x(), w.y(), w.h());
         draw::set_draw_color(col(BG));
         draw::draw_rectf(x, y, w.w(), kh);
         let down = pr.borrow();
+        // v16: split keyboard - lead zone is tinted blue, with a marker line at the split point
+        let split = if sh_d.params.get(SPLIT_ON) >= 0.5 { sh_d.params.get(SPLIT_KEY) as i32 } else { i32::MAX };
         for pass in 0..2 {
             for n in KB_LOW..=(KB_LOW + 60) {
                 let blk = IS_BLACK[(n % 12) as usize];
                 if (pass == 0) == blk { continue; }
                 let (kx, ky, kw, khh) = key_rect(n, kh);
                 let on = down[n as usize] > 0;
-                draw::set_draw_color(col(if on { ACC } else if blk { 0x0c0e12 } else { 0xdfe3ea }));
+                let lead = n >= split;
+                draw::set_draw_color(col(if on { ACC } else if blk { if lead { 0x0a2038 } else { 0x0c0e12 } } else if lead { 0xb9d4f2 } else { 0xdfe3ea }));
                 draw::draw_rectf(x + kx, y + ky, kw, khh);
                 draw::set_draw_color(col(if blk { 0x2a2f3a } else { 0x8a92a3 }));
                 draw::draw_rect(x + kx, y + ky, kw, khh);
@@ -518,6 +522,15 @@ fn keyboard(sh: Arc<Shared>, pressed: Pressed, x: i32, y: i32, h: i32) -> widget
                     draw::draw_text2(&format!("C{}", n / 12 - 1), x + kx, y + khh - 14, kw, 12, Align::Center);
                 }
             }
+        }
+        if (KB_LOW..=KB_LOW + 60).contains(&split) {
+            let (kx, _, _, _) = key_rect(split, kh);
+            let lx = x + if IS_BLACK[(split % 12) as usize] { kx + BLACK_W / 2 } else { kx };
+            draw::set_draw_color(col(ACC2));
+            draw::draw_rectf(lx - 1, y, 3, kh);
+            draw::set_font(Font::HelveticaBold, 9);
+            draw::draw_text2("LEAD >", lx + 4, y + 2, 50, 12, Align::Left);
+            draw::draw_text2("< CHORDS", lx - 58, y + 2, 54, 12, Align::Right);
         }
     });
     let cur: Rc<Cell<Option<u8>>> = Rc::new(Cell::new(None));
@@ -1112,22 +1125,24 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
 
     // ---------------------------------------------------- page 2: drum machine + looper
     let mut g_drum = group::Group::new(0, 50, 1240, 554, "");
+    let pat_slot: Rc<RefCell<Option<menu::Choice>>> = Rc::new(RefCell::new(None));
     let (grid_w, loop_w) = {
         let (x, y) = (8, 50);
         panel(x, y, 770, 338, "DRUM MACHINE   (click or drag to paint steps, 16 steps = one bar)");
         toggle(&c, x + 8, y + 22, 56, 22, DR_RUN, "RUN");
         let mut pat = menu::Choice::new(x + 70, y + 22, 160, 22, "");
         style_choice(&mut pat);
-        pat.add_choice("-- load pattern --"); pat.add_choice("(clear all steps)");
+        pat.add_choice("-- custom pattern --"); pat.add_choice("(clear all steps)");
         for p in crate::drums::PATTERNS.iter() { pat.add_choice(&esc(p.name)); }
-        pat.set_value(0);
+        pat.set_value(crate::drums::match_pattern(&std::array::from_fn(|t| sh.params.get(DR_T1 + t * 5) as u32 as u16)) as i32);
         { let sh = sh.clone(); pat.set_callback(move |ch| {
             let v = ch.value();
             if v < 1 { return; }
             let m = if v == 1 { [0u16; crate::drums::TRACKS] } else { crate::drums::pattern_masks((v - 2) as usize) };
             for t in 0..crate::drums::TRACKS { sh.params.set(DR_T1 + t * 5, m[t] as f32); }
-            ch.set_value(0); app::redraw();
+            ch.set_value(v); app::redraw(); // v16: keep the loaded pattern's name shown (the timer reverts it to "custom" once steps are edited)
         }); }
+        *pat_slot.borrow_mut() = Some(pat.clone());
         label(x + 240, y + 26, 40, 14, "SWING", DIM, 9); ctl(&c, x + 276, y + 22, 90, 22, DR_SWING, "", Style::HSlider);
         label(x + 376, y + 26, 40, 14, "LEVEL", DIM, 9); ctl(&c, x + 410, y + 22, 90, 22, DR_VOL, "", Style::HSlider);
         label(x + 510, y + 26, 30, 14, "BPM", DIM, 9); ctl(&c, x + 536, y + 22, 90, 22, BPM, "", Style::HSlider);
@@ -1189,6 +1204,12 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         h("STEP LENGTH", x + 136, r4 + 54); choice(&c, x + 136, r4 + 66, 74, 20, PR_LEN);
         h("CUSTOM STEPS (when Progression = Custom)", x + 216, r4 + 54);
         for (i, p) in [PR_S1, PR_S2, PR_S3, PR_S4].iter().enumerate() { choice(&c, x + 216 + i as i32 * 62, r4 + 66, 58, 20, *p); }
+        // v16: split keyboard - lower zone feeds chords / progression / arp (latchable), upper zone plays a direct lead
+        h("SPLIT KEYBOARD", x + 474, r4 + 54);
+        let mut sp = toggle(&c, x + 474, r4 + 66, 40, 20, SPLIT_ON, "Split");
+        sp.set_tooltip("Split: keys below the split point drive the chord / progression / arp (use Latch to hold it); keys at and above it play a normal lead on top");
+        stepper(&c, x + 518, r4 + 66, 82, 20, SPLIT_KEY);
+        stepper(&c, x + 604, r4 + 66, 52, 20, SPLIT_OCT);
         h("TEMPO (arp, progression, drums, looper)", x + 6, r4 + 91);
         ctl(&c, x + 6, r4 + 100, 200, 20, BPM, "", Style::HSlider);
         readout(&c, x + 212, r4 + 101, 64, 18, BPM); tap_button(&c, x + 282, r4 + 100, 44, 20);
@@ -1209,6 +1230,8 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
             h(t, px, r4 + 17); choice(&c, px, r4 + 29, w, 20, p); px += w + 6;
         }
         toggle(&c, px, r4 + 29, 52, 20, AR_LATCH, "Latch");
+        let mut ds = toggle(&c, px + 58, r4 + 29, 78, 20, DR_SYNC, "Drum Sync");
+        ds.set_tooltip("Drum Sync: arp / chords / progressions follow the drum machine's clock (no drift) and start on the next grid line while the drums run");
         for (i, (t, p)) in [("GATE", AR_GATE), ("SWING", AR_SWING), ("ACCENT", AR_ACC)].iter().enumerate() {
             let sx = x + 8 + i as i32 * 132;
             h(t, sx, r4 + 54); ctl(&c, sx, r4 + 64, 126, 22, *p, "", Style::HSlider);
@@ -1380,6 +1403,8 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let (sh, mut kbw) = (sh.clone(), kb.clone());
         let (mut gridw, mut loopw) = (grid_w.clone(), loop_w.clone());
         let last = Rc::new(Cell::new(u32::MAX));
+        let pat_t = pat_slot.clone();
+        let mut last_bpm = (u32::MAX, false);
         let mut chord_w = chord_lbl.clone();
         let last_chord = Rc::new(RefCell::new(String::new()));
         let mut audio_lbl = audio_lbl.clone();
@@ -1429,6 +1454,16 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
                         }
                     }
                 }
+            }
+            // v16: BPM changed by any route (tap, MIDI, undo, preset, other panel) or its lock flipped -> repaint every BPM readout
+            {
+                let cur = (sh.params.get(BPM).to_bits(), sh.params.bpm_locked());
+                if cur != last_bpm { last_bpm = cur; app::redraw(); }
+            }
+            // v16: pattern chooser always names what the grid holds (loaded pattern, clear, or custom after edits)
+            if let Some(pc) = pat_t.borrow_mut().as_mut() {
+                let want = crate::drums::match_pattern(&std::array::from_fn(|t| sh.params.get(DR_T1 + t * 5) as u32 as u16)) as i32;
+                if pc.value() != want { pc.set_value(want); pc.redraw(); }
             }
             scope_w.redraw(); meter_w.redraw(); kbw.redraw();
             if gridw.visible() { gridw.redraw(); loopw.redraw(); }
