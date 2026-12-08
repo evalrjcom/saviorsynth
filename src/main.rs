@@ -8,6 +8,7 @@ mod fx;
 mod history;
 mod looper;
 mod midi;
+mod midimap;
 mod offline;
 mod params;
 mod perform;

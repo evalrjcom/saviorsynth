@@ -1,7 +1,7 @@
 //! State shared between the UI / MIDI threads and the real-time audio thread.
 //! Everything here is lock-free: atomics and a bounded MPMC queue that never allocates after creation.
 
-use crate::params::ParamStore;
+use crate::params::{ParamStore, PARAMS, PARAM_COUNT};
 use crossbeam_queue::ArrayQueue;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -37,7 +37,17 @@ pub struct Shared {
     pub drum_step: AtomicU32,  // current drum step 0..15, or u32::MAX when stopped
     pub dropped: AtomicU32,    // AUDIT: events lost to a full queue since the engine last looked (a lost NoteOff = stuck note)
     pub audio_err: AtomicU32,  // AUDIT: set by the audio stream error callback (device unplugged / stream died)
+    // ---- v13 MIDI control
+    pub cc_map: Vec<AtomicU32>, // 128 entries: parameter index driven by that CC, or u32::MAX
+    pub learn: AtomicU32,       // parameter waiting for the next CC (MIDI learn), or u32::MAX
+    pub midi_chan: AtomicU32,   // 0 = omni, 1..16 = only that channel
+    pub midi_pc: AtomicU32,     // program change waiting for the UI (preset index), or u32::MAX
+    pub ui_dirty: AtomicU32,    // MIDI moved parameters: the UI must redraw its widgets
+    pub map_dirty: AtomicU32,   // the CC map changed: the UI saves it
 }
+
+/// CCs that keep their fixed meaning (bank select, mod wheel, sustain, channel-mode messages).
+pub fn cc_reserved(cc: u8) -> bool { matches!(cc, 0 | 1 | 32 | 64) || cc >= 120 }
 
 impl Shared {
     pub fn new() -> Arc<Shared> {
@@ -59,11 +69,41 @@ impl Shared {
             drum_step: AtomicU32::new(u32::MAX),
             dropped: AtomicU32::new(0),
             audio_err: AtomicU32::new(0),
+            cc_map: (0..128).map(|_| AtomicU32::new(u32::MAX)).collect(),
+            learn: AtomicU32::new(u32::MAX),
+            midi_chan: AtomicU32::new(0),
+            midi_pc: AtomicU32::new(u32::MAX),
+            ui_dirty: AtomicU32::new(0),
+            map_dirty: AtomicU32::new(0),
         })
     }
     /// Never blocks. AUDIT: if the queue is full (flood) the loss is now *recorded*, so the engine can release
     /// everything instead of leaving a note hanging because its NoteOff was silently dropped.
     pub fn push(&self, e: Event) { if self.events.push(e).is_err() { self.dropped.fetch_add(1, Ordering::Relaxed); } }
+    /// v13: a MIDI control change. If a parameter is waiting in learn mode the CC gets bound to it; mapped CCs move
+    /// their parameter (0..127 -> the parameter's own range / curve). Lock-free, allocation-free.
+    pub fn cc(&self, cc: u8, val: u8) {
+        let cc = (cc & 0x7F) as usize;
+        if cc_reserved(cc as u8) { return; }
+        let l = self.learn.load(Ordering::Relaxed);
+        if (l as usize) < PARAM_COUNT {
+            for e in &self.cc_map { if e.load(Ordering::Relaxed) == l { e.store(u32::MAX, Ordering::Relaxed); } } // one CC per parameter
+            self.cc_map[cc].store(l, Ordering::Relaxed);
+            self.learn.store(u32::MAX, Ordering::Relaxed);
+            self.map_dirty.store(1, Ordering::Relaxed);
+        }
+        let t = self.cc_map[cc].load(Ordering::Relaxed) as usize;
+        if t < PARAM_COUNT {
+            self.params.set(t, PARAMS[t].from_norm((val & 0x7F) as f32 / 127.0));
+            self.ui_dirty.store(1, Ordering::Relaxed);
+        }
+    }
+    /// Remove every CC bound to parameter `p`.
+    pub fn unmap_param(&self, p: usize) {
+        for e in &self.cc_map { if e.load(Ordering::Relaxed) == p as u32 { e.store(u32::MAX, Ordering::Relaxed); self.map_dirty.store(1, Ordering::Relaxed); } }
+    }
+    /// The CC number bound to parameter `p`, if any.
+    pub fn cc_of(&self, p: usize) -> Option<usize> { self.cc_map.iter().position(|e| e.load(Ordering::Relaxed) == p as u32) }
     pub fn note_on(&self, n: u8, v: u8) { if n < 128 { self.push(Event::NoteOn(n, v.clamp(1, 127))); } }
     pub fn note_off(&self, n: u8) { if n < 128 { self.push(Event::NoteOff(n)); } }
     pub fn set_bend(&self, v: f32) { self.bend.store(v.clamp(-1.0, 1.0).to_bits(), Ordering::Relaxed); }

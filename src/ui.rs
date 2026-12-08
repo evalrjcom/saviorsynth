@@ -130,9 +130,33 @@ fn choice(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize) -> menu::Choice {
     ch
 }
 
+/// v13: right-click = MIDI learn for this parameter (click again to cancel, Ctrl+right-click clears its mapping).
+fn learn_click(sh: &Shared, p: usize) -> bool {
+    if app::event_mouse_button() != app::MouseButton::Right { return false; }
+    if app::event_state().contains(EventState::Ctrl) { sh.unmap_param(p); sh.learn.store(u32::MAX, std::sync::atomic::Ordering::Relaxed); }
+    else if sh.learn.load(std::sync::atomic::Ordering::Relaxed) == p as u32 { sh.learn.store(u32::MAX, std::sync::atomic::Ordering::Relaxed); }
+    else { sh.learn.store(p as u32, std::sync::atomic::Ordering::Relaxed); }
+    app::redraw();
+    true
+}
+
+/// v13: orange frame while waiting for a CC, small "CCn" tag when a controller drives the parameter.
+fn learn_overlay(sh: &Shared, p: usize, x: i32, y: i32, w: i32, h: i32) {
+    if sh.learn.load(std::sync::atomic::Ordering::Relaxed) == p as u32 {
+        draw::set_draw_color(col(0xe0a030));
+        draw::draw_rect(x, y, w, h);
+        draw::draw_rect(x + 1, y + 1, w - 2, h - 2);
+    } else if let Some(cc) = sh.cc_of(p) {
+        draw::set_font(Font::Helvetica, 8);
+        draw::set_draw_color(col(0xe0a030));
+        draw::draw_text2(&format!("CC{cc}"), x, y, w, 9, Align::Right);
+    }
+}
+
 fn toggle(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize, text: &str) -> widget::Widget {
     let mut wd = widget::Widget::new(x, y, w, h, "");
     let (sh, lab) = (c.sh.clone(), text.to_string());
+    let shd = c.sh.clone();
     wd.draw(move |w| {
         let on = sh.params.get(p) >= 0.5;
         draw::set_draw_color(col(if on { ACC } else { PANEL2 }));
@@ -140,9 +164,11 @@ fn toggle(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize, text: &str) -> widg
         draw::set_font(Font::HelveticaBold, 10);
         draw::set_draw_color(col(if on { BG } else { DIM }));
         draw::draw_text2(&lab, w.x(), w.y(), w.w(), w.h(), Align::Center);
+        learn_overlay(&shd, p, w.x(), w.y(), w.w(), w.h());
     });
     let sh = c.sh.clone();
     wd.handle(move |w, ev| match ev {
+        Event::Push if learn_click(&sh, p) => true,
         Event::Push => { let v = if sh.params.get(p) >= 0.5 { 0.0 } else { 1.0 }; sh.params.set(p, v); w.redraw(); true }
         _ => false,
     });
@@ -220,6 +246,7 @@ fn ctl(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize, text: &str, style: Sty
             draw::set_draw_color(col(c));
             draw::draw_text2(&t, x, y + hh - lab_h, ww, lab_h, Align::Center);
         }
+        learn_overlay(&sh, p, x, y, ww, hh);
     });
 
     let sh = c.sh.clone();
@@ -229,6 +256,7 @@ fn ctl(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize, text: &str, style: Sty
         let discrete = def.is_discrete();
         let span = (def.max - def.min).max(1.0);
         match ev {
+            Event::Push if learn_click(&sh, p) => true,
             Event::Push => {
                 if app::event_button() != 1 { return false; }
                 if app::event_clicks() { sh.params.set(p, def.def); w.redraw(); return true; }
@@ -800,7 +828,7 @@ fn randomize(sh: &Shared) {
     sh.params.load(&v);
 }
 
-fn write_atomic(path: &std::path::Path, data: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &std::path::Path, data: &str) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("scpreset.tmp");
     let _ = std::fs::remove_file(&tmp);
@@ -856,9 +884,14 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     let mut b_synth = button::Button::new(900, 12, 84, 24, "SYNTH");
     let mut b_drums = button::Button::new(988, 12, 100, 24, "DRUMS + LOOP");
     style_button(&mut b_synth); style_button(&mut b_drums);
-    let mut midi_choice = menu::Choice::new(1096, 14, 136, 22, "");
-    style_choice(&mut midi_choice);
-    label(1096, 1, 108, 12, "MIDI input", DIM, 9);
+    let mut midi_choice = menu::Choice::new(1096, 14, 92, 22, "");
+    let mut chan_choice = menu::Choice::new(1192, 14, 40, 22, "");
+    style_choice(&mut midi_choice); style_choice(&mut chan_choice);
+    chan_choice.set_tooltip("MIDI channel filter (All = omni)");
+    chan_choice.add_choice("All"); for n in 1..=16 { chan_choice.add_choice(&n.to_string()); }
+    chan_choice.set_value(0);
+    { let sh = sh.clone(); chan_choice.set_callback(move |ch| sh.midi_chan.store(ch.value().max(0) as u32, std::sync::atomic::Ordering::Relaxed)); }
+    label(1096, 1, 90, 12, "MIDI input", DIM, 9); label(1192, 1, 40, 12, "Chan", DIM, 9);
     let audio_lbl = label(236, 38, 470, 12, &format!("Audio: {}", audio_info), if audio_res.is_ok() { DIM } else { 0xe05050 }, 9);
 
     // v11: undo / redo (also Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z)
@@ -1209,6 +1242,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     }
 
     // ---------------------------------------------------- MIDI
+    crate::midimap::load(&sh); // v13: restore learned controller assignments
     let midi_ports = midi::list_ports();
     midi_choice.add_choice("(none)");
     for p in &midi_ports { midi_choice.add_choice(&esc(p)); }
@@ -1292,7 +1326,13 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let mut audio_lbl = audio_lbl.clone();
         let audio_dead = Rc::new(Cell::new(false));
         let (hist_t, mut bu, mut br) = (hist.clone(), b_undo.clone(), b_redo.clone());
+        let (browser_t, refresh_t) = (browser.clone(), refresh.clone());
         app::add_timeout3(0.04, move |h| {
+            // v13: MIDI program change -> preset; MIDI-moved parameters -> redraw widgets; learned map -> save
+            let pc = sh.midi_pc.swap(u32::MAX, std::sync::atomic::Ordering::Relaxed);
+            if pc != u32::MAX { if let Ok(mut b) = browser_t.try_borrow_mut() { b.load(pc as usize); } }
+            if sh.ui_dirty.swap(0, std::sync::atomic::Ordering::Relaxed) != 0 { for r in refresh_t.borrow().iter() { r(); } app::redraw(); }
+            if sh.map_dirty.swap(0, std::sync::atomic::Ordering::Relaxed) != 0 { crate::midimap::save(&sh); app::redraw(); }
             // v11: feed the undo history; grey the buttons out when there is nothing to do
             {
                 let mut hs = hist_t.borrow_mut();
