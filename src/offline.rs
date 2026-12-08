@@ -283,6 +283,24 @@ mod tests {
         assert_eq!(shared.loop_state.load(Ordering::Relaxed), 2);
     }
 
+    /// v15: a morph between two real presets renders cleanly; the ends are identical to the source presets.
+    #[test]
+    fn morphed_patch_renders_and_ends_match_the_sources() {
+        let bank = Arc::new(WaveBank::generate());
+        let list = presets::factory();
+        let (pa, pb) = (&list[1], &list[40]);
+        let sound = |i: usize| PARAMS[i].key != "BPM";
+        let at = |t: f32| crate::morph::morph(&pa.vals, &pb.vals, &pa.vals, t, sound);
+        let ra = render(&bank, &pa.vals, &[60], 1.0, 0.8, 48000.0);
+        let rb = render(&bank, &pb.vals, &[60], 1.0, 0.8, 48000.0);
+        assert_eq!(render(&bank, &at(0.0), &[60], 1.0, 0.8, 48000.0), ra, "t=0 is exactly A");
+        assert_eq!(render(&bank, &at(1.0), &[60], 1.0, 0.8, 48000.0), rb, "t=1 is exactly B");
+        let rm = render(&bank, &at(0.5), &[60], 1.0, 0.8, 48000.0);
+        let (peak, _, ok) = stats(&rm);
+        assert!(ok && peak > 0.001 && peak <= 1.0, "midpoint must be finite and audible, peak {peak}");
+        assert!(rm != ra && rm != rb, "the midpoint is a genuinely different sound");
+    }
+
     /// AUDIT regression: flooding the event queue used to drop NoteOffs silently -> stuck notes.
     /// Now the loss is counted and the engine releases everything.
     #[test]

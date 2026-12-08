@@ -40,6 +40,22 @@ fn carries_perf(cat: &str) -> bool { matches!(cat, "Chords" | "Progressions" | "
 /// v10: Transpose and Key Lock belong to the player, not the patch: they survive *every* preset load (even Beats / User).
 fn is_session(i: usize) -> bool { let k = PARAMS[i].key; k == "TRANSPOSE" || k == "KEY_ROOT" || k == "KEY_SCALE" }
 
+/// v15: preset morphing - two captured sounds and the blend position between them.
+#[derive(Default)]
+struct MorphState { a: Option<Vec<f32>>, b: Option<Vec<f32>>, t: f32 }
+
+/// Parameters that make up "the sound" (everything except tempo/drums/looper, transpose/key and the chord/arp stage).
+fn is_sound(i: usize) -> bool { !is_global(i) && !is_perf(i) && !is_session(i) }
+
+fn apply_morph(sh: &Shared, st: &MorphState, refresh: &Refresh) {
+    if let (Some(a), Some(b)) = (&st.a, &st.b) {
+        let v = crate::morph::morph(a, b, &sh.params.snapshot(), st.t, is_sound);
+        sh.params.load(&v); // one atomic batch: the audio thread never sees a half-morphed patch
+        for r in refresh.borrow().iter() { r(); }
+        app::redraw();
+    }
+}
+
 /// v11: apply one undo/redo step to the parameter store and refresh every widget.
 fn apply_history(sh: &Shared, hist: &Rc<RefCell<crate::history::History>>, refresh: &Refresh, undo: bool) {
     let cur = sh.params.snapshot();
@@ -907,6 +923,44 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     b_redo.set_tooltip("Redo (Ctrl+Y or Ctrl+Shift+Z)");
     { let (sh, h, rf) = (sh.clone(), hist.clone(), refresh.clone()); b_undo.set_callback(move |_| apply_history(&sh, &h, &rf, true)); }
     { let (sh, h, rf) = (sh.clone(), hist.clone(), refresh.clone()); b_redo.set_callback(move |_| apply_history(&sh, &h, &rf, false)); }
+
+    // v15: preset morphing - [A] [B] capture the current sound, the slider blends between them
+    let morph_st: Rc<RefCell<MorphState>> = Rc::new(RefCell::new(MorphState::default()));
+    let mut b_ma = button::Button::new(810, 36, 20, 14, "A");
+    let mut b_mb = button::Button::new(832, 36, 20, 14, "B");
+    for b in [&mut b_ma, &mut b_mb] { style_button(b); b.set_label_size(9); }
+    b_ma.set_tooltip("Morph: capture the current sound as point A (slider 0 %)");
+    b_mb.set_tooltip("Morph: capture the current sound as point B (slider 100 %)");
+    let mut morph_w = widget::Widget::new(856, 36, 150, 14, "");
+    morph_w.set_tooltip("Preset morph: load a preset and press A, load another and press B, then drag to blend (switch-type settings flip at 50 %)");
+    { let ms = morph_st.clone(); morph_w.draw(move |w| {
+        let st = ms.borrow();
+        draw::set_draw_color(col(BG)); draw::draw_rounded_rectf(w.x(), w.y(), w.w(), w.h(), 3);
+        let ready = st.a.is_some() && st.b.is_some();
+        if ready { draw::set_draw_color(col(0x1a5a68)); draw::draw_rectf(w.x() + 1, w.y() + 1, ((w.w() - 2) as f32 * st.t) as i32, w.h() - 2); }
+        draw::set_font(Font::Helvetica, 9);
+        draw::set_draw_color(col(if ready { ACC2 } else { DIM }));
+        let txt = if ready { format!("MORPH  {:.0}%", st.t * 100.0) } else { "MORPH: capture A and B".to_string() };
+        draw::draw_text2(&txt, w.x(), w.y(), w.w(), w.h(), Align::Center);
+    }); }
+    { let (sh, ms, rf) = (sh.clone(), morph_st.clone(), refresh.clone()); morph_w.handle(move |w, ev| match ev {
+        Event::Push | Event::Drag => {
+            if ms.borrow().a.is_none() || ms.borrow().b.is_none() { return true; }
+            let t = ((app::event_x() - w.x()) as f32 / w.w().max(1) as f32).clamp(0.0, 1.0);
+            ms.borrow_mut().t = t;
+            apply_morph(&sh, &ms.borrow(), &rf);
+            w.redraw(); true
+        }
+        _ => false,
+    }); }
+    { let (sh, ms, mw) = (sh.clone(), morph_st.clone(), morph_w.clone()); b_ma.set_callback(move |b| {
+        { let mut st = ms.borrow_mut(); st.a = Some(sh.params.snapshot()); st.t = 0.0; }
+        b.set_label_color(col(ACC2)); mw.clone().redraw();
+    }); }
+    { let (sh, ms, mw) = (sh.clone(), morph_st.clone(), morph_w.clone()); b_mb.set_callback(move |b| {
+        { let mut st = ms.borrow_mut(); st.b = Some(sh.params.snapshot()); st.t = 1.0; }
+        b.set_label_color(col(ACC2)); mw.clone().redraw();
+    }); }
 
     let g_synth = group::Group::new(0, 50, 1240, 554, "");
     // ---------------------------------------------------- row 1: oscillators, sub/noise, filter, master

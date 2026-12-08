@@ -7,6 +7,7 @@ mod engine;
 mod fx;
 mod history;
 mod looper;
+mod morph;
 mod midi;
 mod midimap;
 mod offline;

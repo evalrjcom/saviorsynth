@@ -1,4 +1,4 @@
-# saviorsynth_v14 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v15 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v14_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v14_linux_x86_64 && ./saviorsynth_v14_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v15_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v15_linux_x86_64 && ./saviorsynth_v15_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -103,6 +103,14 @@ The detected chord name (e.g. *Fmaj7*) is shown in the panel while a chord plays
 
 **TEMPO** — one global `BPM` (40-240) drives the arpeggiator, progressions, drum machine and looper. Set it with the BPM
 slider (in the Chords and Arpeggiator panels and on the Drums page) or with **Tap** (average of your last 6 taps).
+**Preset morphing (v15):** blend one sound into another with a slider (top bar, right of Undo / Redo).
+1. Load or build the first sound and press **A**. Load or build the second sound and press **B**.
+2. Drag the **MORPH** slider: 0 % is exactly A, 100 % exactly B, anything between is a new sound. The knobs move along while you drag.
+- Continuous settings (cutoff, times, levels, detune, ...) blend smoothly — cutoff and other frequency/time settings along their natural log curve. Switch-type settings (wavetable choice, warp mode, filter type, LFO shape, on/off buttons, ...) cannot be half-way, so they flip from A to B at 50 %.
+- Only the *sound* morphs. Tempo, drum machine, looper, humanize, Transpose / Key and the chord / progression / arpeggiator stage stay exactly as they are, so you can morph while a progression plays.
+- Pressing A or B stores whatever is on the panel right now, so you can also morph from a tweaked sound; every morph move is a single, undoable step (Ctrl+Z).
+- Tip: with `Random`, press A, hit Random, press B, then morph between the two for evolving patches.
+
 **Undo / Redo (v11):** every parameter change can be undone — `Undo` / `Redo` buttons under the preset bar, or `Ctrl+Z` and `Ctrl+Y` (`Ctrl+Shift+Z`).
 - A knob drag is one step; a whole preset load (or Random / Init) is one step as well. About 200 steps are kept; a new edit clears the redo branch.
 - A change is committed once the value has rested for about a third of a second, and pressing Undo straight after an edit reverts that edit.
@@ -148,10 +156,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v14 --list                         list presets
-saviorsynth_v14 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v14 --render all outdir/           render every preset
-saviorsynth_v14 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v15 --list                         list presets
+saviorsynth_v15 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v15 --render all outdir/           render every preset
+saviorsynth_v15 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building
