@@ -11,6 +11,8 @@ pub const TABLE_SIZE: usize = 2048;
 pub const N_FRAMES: usize = 32;
 pub const N_MIPS: usize = 10;
 pub const N_TABLES: usize = 16;
+/// v22: user-imported table slots (selectable as wavetable indices N_TABLES..N_TABLES+N_USER)
+pub const N_USER: usize = 16;
 const HALF: usize = TABLE_SIZE / 2; // 1024 usable harmonics (k = 1..1023)
 
 #[derive(Clone, Copy, Default)]
@@ -203,6 +205,89 @@ fn frame_spectrum(t: usize, fi: usize) -> Spec {
     }
 }
 
+/// Renders one frame's spectrum into all mip levels of `data` (peak-normalised at mip 0, tapered near each band edge).
+fn fill_frame(data: &mut [f32], fi: usize, spec: &Spec) {
+    let mut scale = 1.0f64;
+    for mip in 0..N_MIPS {
+        let maxh = ((HALF >> mip).max(2)).min(HALF - 1) as f64;
+        let mut buf = vec![C::default(); TABLE_SIZE];
+        for k in 1..HALF {
+            let kf = k as f64;
+            if kf > maxh { break; }
+            // gentle taper over the top quarter of the band to tame Gibbs ringing
+            let lo = maxh * 0.75;
+            let w = if kf <= lo { 1.0 } else { 0.5 + 0.5 * (PI * (kf - lo) / (maxh - lo)).cos() };
+            buf[k] = spec[k].scale(w);
+        }
+        fft(&mut buf, 1.0);
+        if mip == 0 {
+            let peak = buf.iter().map(|c| c.re.abs()).fold(0.0, f64::max);
+            scale = if peak > 1e-9 { 0.95 / peak } else { 1.0 };
+        }
+        let base = (fi * N_MIPS + mip) * TABLE_SIZE;
+        for n in 0..TABLE_SIZE { data[base + n] = (buf[n].re * scale) as f32; }
+    }
+}
+
+/// v22: a wavetable built from user audio. Same memory layout as a factory table, so the oscillator reads both alike.
+pub struct UserTable { pub name: String, data: Vec<f32> }
+
+/// Resample one cycle to TABLE_SIZE points (linear, wrapping), drop non-finite values and DC.
+fn normalise_cycle(src: &[f32]) -> Vec<f32> {
+    let n = src.len().max(1);
+    let mut out = vec![0.0f32; TABLE_SIZE];
+    for (i, o) in out.iter_mut().enumerate() {
+        let x = i as f64 * n as f64 / TABLE_SIZE as f64;
+        let i0 = (x as usize).min(n - 1); let i1 = (i0 + 1) % n; let fr = (x - i0 as f64) as f32;
+        let (a, b) = (src.get(i0).copied().unwrap_or(0.0), src.get(i1).copied().unwrap_or(0.0));
+        let (a, b) = (if a.is_finite() { a } else { 0.0 }, if b.is_finite() { b } else { 0.0 });
+        *o = a + (b - a) * fr;
+    }
+    let mean = out.iter().sum::<f32>() / TABLE_SIZE as f32;
+    for o in out.iter_mut() { *o -= mean; }
+    out
+}
+
+impl UserTable {
+    /// `frames`: one or more single cycles of any length >= 2 (at most a few thousand are sensible). They are spread
+    /// evenly over the table's N_FRAMES positions and cross-faded, so one frame gives a static table and many a morph.
+    pub fn from_frames(name: &str, frames: &[Vec<f32>]) -> Option<UserTable> {
+        let cyc: Vec<Vec<f32>> = frames.iter().filter(|f| f.len() >= 2).map(|f| normalise_cycle(f)).collect();
+        if cyc.is_empty() { return None; }
+        let mut data = vec![0.0f32; N_FRAMES * N_MIPS * TABLE_SIZE];
+        let mut buf = vec![C::default(); TABLE_SIZE];
+        for fi in 0..N_FRAMES {
+            let pos = if cyc.len() == 1 { 0.0 } else { fi as f32 * (cyc.len() - 1) as f32 / (N_FRAMES - 1) as f32 };
+            let a = (pos.floor() as usize).min(cyc.len() - 1); let b = (a + 1).min(cyc.len() - 1); let t = pos - a as f32;
+            for n in 0..TABLE_SIZE { buf[n] = C::new((cyc[a][n] * (1.0 - t) + cyc[b][n] * t) as f64, 0.0); }
+            fft(&mut buf, -1.0);
+            // forward FFT -> one-sided synthesis spectrum:  x[n] = Re( sum_k (2/N) X[k] e^{+i k theta} )
+            let mut spec = zero();
+            for k in 1..HALF { spec[k] = buf[k].scale(2.0 / TABLE_SIZE as f64); }
+            fill_frame(&mut data, fi, &spec);
+        }
+        let name: String = name.chars().filter(|c| !c.is_control()).take(48).collect();
+        Some(UserTable { name, data })
+    }
+
+    #[inline]
+    pub fn slice(&self, frame: usize, mip: usize) -> &[f32] {
+        let o = (frame.min(N_FRAMES - 1) * N_MIPS + mip.min(N_MIPS - 1)) * TABLE_SIZE;
+        &self.data[o..o + TABLE_SIZE]
+    }
+
+    pub fn preview(&self, pos: f32, out: &mut [f32]) {
+        let fp = pos.clamp(0.0, 1.0) * (N_FRAMES - 1) as f32;
+        let f0 = fp.floor() as usize; let f1 = (f0 + 1).min(N_FRAMES - 1); let ff = fp - f0 as f32;
+        let (a, b) = (self.slice(f0, 0), self.slice(f1, 0));
+        let n = out.len();
+        for (i, o) in out.iter_mut().enumerate() {
+            let idx = (i * TABLE_SIZE / n.max(1)).min(TABLE_SIZE - 1);
+            *o = a[idx] * (1.0 - ff) + b[idx] * ff;
+        }
+    }
+}
+
 pub struct WaveBank {
     /// tables[t][((frame * N_MIPS) + mip) * TABLE_SIZE + n]
     tables: Vec<Vec<f32>>,
@@ -215,26 +300,7 @@ impl WaveBank {
             let mut data = vec![0.0f32; N_FRAMES * N_MIPS * TABLE_SIZE];
             for fi in 0..N_FRAMES {
                 let spec = frame_spectrum(t, fi);
-                let mut scale = 1.0f64;
-                for mip in 0..N_MIPS {
-                    let maxh = ((HALF >> mip).max(2)).min(HALF - 1) as f64;
-                    let mut buf = vec![C::default(); TABLE_SIZE];
-                    for k in 1..HALF {
-                        let kf = k as f64;
-                        if kf > maxh { break; }
-                        // gentle taper over the top quarter of the band to tame Gibbs ringing
-                        let lo = maxh * 0.75;
-                        let w = if kf <= lo { 1.0 } else { 0.5 + 0.5 * (PI * (kf - lo) / (maxh - lo)).cos() };
-                        buf[k] = spec[k].scale(w);
-                    }
-                    fft(&mut buf, 1.0);
-                    if mip == 0 {
-                        let peak = buf.iter().map(|c| c.re.abs()).fold(0.0, f64::max);
-                        scale = if peak > 1e-9 { 0.95 / peak } else { 1.0 };
-                    }
-                    let base = (fi * N_MIPS + mip) * TABLE_SIZE;
-                    for n in 0..TABLE_SIZE { data[base + n] = (buf[n].re * scale) as f32; }
-                }
+                fill_frame(&mut data, fi, &spec);
             }
             tables.push(data);
         }

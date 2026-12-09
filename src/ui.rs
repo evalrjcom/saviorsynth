@@ -5,9 +5,10 @@
 use crate::params::*;
 use crate::presets::{self, Preset};
 use crate::shared::{Event as SynthEvent, Shared, SCOPE_LEN};
-use crate::wavetable::WaveBank;
+use crate::wavetable::{WaveBank, N_TABLES, N_USER};
+use crate::wavimport::{self, Source};
 use crate::{audio, midi, APP_ID, APP_VERSION};
-use fltk::{app, button, dialog, draw, draw::LineStyle, enums::*, frame, group, menu, prelude::*, widget, window};
+use fltk::{app, browser, button, dialog, draw, draw::LineStyle, enums::*, frame, group, menu, prelude::*, widget, window};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -83,7 +84,7 @@ fn merge_preset(vals: &mut [f32], now: &[f32], cat: &str) -> bool {
 type Refresh = Rc<RefCell<Vec<Box<dyn Fn()>>>>;
 
 #[derive(Clone)]
-struct Ctx { sh: Arc<Shared>, bank: Arc<WaveBank>, refresh: Refresh }
+struct Ctx { sh: Arc<Shared>, bank: Arc<WaveBank>, refresh: Refresh, slots: Rc<RefCell<Vec<Option<Source>>>> }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Style { Knob, VSlider, HSlider }
@@ -334,6 +335,121 @@ fn drag_abs(sh: &Shared, w: &widget::Widget, p: usize, style: Style) {
     sh.params.set(p, def.from_norm(n));
 }
 
+// ------------------------------------------------------------------ v22: user wavetables
+
+fn user_tables_path() -> Option<std::path::PathBuf> { crate::midimap::config_dir().map(|d| d.join("user_tables.txt")) }
+
+fn save_user_slots(c: &Ctx) {
+    let Some(path) = user_tables_path() else { return };
+    if let Some(dir) = path.parent() { if std::fs::create_dir_all(dir).is_err() { return; } }
+    let _ = write_atomic(&path, &wavimport::slots_to_text(&c.slots.borrow()));
+}
+
+/// Reloads the user tables that were in use last session (missing / unreadable files are simply skipped).
+fn restore_user_tables(c: &Ctx) {
+    let Some(path) = user_tables_path() else { return };
+    let Ok(text) = presets::read_limited(&path) else { return };
+    let slots = wavimport::slots_from_text(&text, N_USER);
+    for (i, src) in slots.iter().enumerate() {
+        let Some(src) = src else { continue };
+        if let Ok(t) = wavimport::load(src) { if c.sh.install_table(i, Arc::new(t)) { c.slots.borrow_mut()[i] = Some(src.clone()); } }
+    }
+}
+
+/// Loads `src` into user slot `slot`, points oscillator `osc` at it and remembers it.
+fn load_user_table(c: &Ctx, src: &Source, slot: usize, osc: usize) -> bool {
+    match wavimport::load(src) {
+        Ok(t) => {
+            if !c.sh.install_table(slot, Arc::new(t)) { dialog::alert_default("The audio engine is busy - try again."); return false; }
+            c.slots.borrow_mut()[slot] = Some(src.clone());
+            save_user_slots(c);
+            c.sh.params.set(OSC[osc].wt, (N_TABLES + slot) as f32);
+            for r in c.refresh.borrow().iter() { r(); }
+            app::redraw();
+            true
+        }
+        Err(e) => { dialog::alert_default(&format!("Could not import:\n{e}")); false }
+    }
+}
+
+fn import_dialog(c: &Ctx, osc: usize) {
+    let mut win = window::Window::new(200, 120, 560, 470, "Import wavetable");
+    win.set_color(col(BG)); win.make_modal(true);
+    let mut b_dir = button::Button::new(10, 10, 170, 26, "Pick folder…");
+    let mut b_file = button::Button::new(186, 10, 170, 26, "Pick .wav file…");
+    for b in [&mut b_dir, &mut b_file] { style_button(b); }
+    let mut info = frame::Frame::new(10, 40, 540, 34, "A folder of single-cycle .wav files becomes a morphing table (up to 32 files, evenly spaced). A multi-frame .wav (2048-sample frames, Serum style) becomes a table directly. Sub-folders are scanned (e.g. the whole AKWF set).");
+    info.set_label_color(col(DIM)); info.set_label_size(10); info.set_align(Align::Inside | Align::Left | Align::Wrap);
+    let mut list = browser::HoldBrowser::new(10, 80, 540, 300, "");
+    list.set_color(col(PANEL2)); list.set_selection_color(col(ACC)); list.set_text_size(11);
+    let mut status = frame::Frame::new(10, 386, 540, 18, "");
+    status.set_label_color(col(DIM)); status.set_label_size(10); status.set_align(Align::Inside | Align::Left);
+    let mut slot_l = frame::Frame::new(10, 410, 90, 24, "Load into:");
+    slot_l.set_label_color(col(TXT));
+    let mut slot = menu::Choice::new(104, 410, 110, 24, "");
+    style_choice(&mut slot);
+    for i in 1..=N_USER { slot.add_choice(&format!("User {i}")); }
+    let cur = c.sh.params.get(OSC[osc].wt) as usize;
+    let first_free = (0..N_USER).find(|&i| c.slots.borrow()[i].is_none()).unwrap_or(0);
+    slot.set_value(if cur >= N_TABLES { (cur - N_TABLES) as i32 } else { first_free as i32 });
+    let mut b_load = button::Button::new(224, 410, 120, 24, "Load");
+    let mut b_close = button::Button::new(430, 410, 120, 24, "Close");
+    for b in [&mut b_load, &mut b_close] { style_button(b); }
+    win.end(); win.show();
+
+    let entries: Rc<RefCell<Vec<wavimport::Entry>>> = Rc::new(RefCell::new(Vec::new()));
+    let fill = {
+        let (entries, list, status) = (entries.clone(), list.clone(), status.clone());
+        move |v: Vec<wavimport::Entry>| {
+            let (mut l, mut st) = (list.clone(), status.clone());
+            l.clear();
+            for e in v.iter() { l.add(&esc(&e.label)); }
+            st.set_label(&format!("{} item(s) found", v.len()));
+            *entries.borrow_mut() = v;
+            l.redraw(); st.redraw();
+        }
+    };
+    {
+        let fill = fill.clone();
+        b_dir.set_callback(move |_| {
+            let mut fc = dialog::NativeFileChooser::new(dialog::NativeFileChooserType::BrowseDir);
+            fc.show();
+            let path = fc.filename();
+            if path.as_os_str().is_empty() { return; }
+            fill(wavimport::scan(&path));
+        });
+    }
+    {
+        let fill = fill.clone();
+        b_file.set_callback(move |_| {
+            let mut fc = dialog::NativeFileChooser::new(dialog::NativeFileChooserType::BrowseFile);
+            fc.set_filter("WAV audio\t*.{wav,WAV}");
+            fc.show();
+            let path = fc.filename();
+            if path.as_os_str().is_empty() { return; }
+            let label = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            fill(vec![wavimport::Entry { label, src: Source::File(path) }]);
+        });
+    }
+    let do_load = {
+        let (c, entries, list, slot, status) = (c.clone(), entries.clone(), list.clone(), slot.clone(), status.clone());
+        move || {
+            let idx = list.value();
+            if idx < 1 { let mut st = status.clone(); st.set_label("Select an item first."); return; }
+            let Some(e) = entries.borrow().get(idx as usize - 1).cloned() else { return };
+            let sl = slot.value().max(0) as usize;
+            let ok = load_user_table(&c, &e.src, sl, osc);
+            let mut st = status.clone();
+            st.set_label(&if ok { format!("Loaded into User {} and selected on OSC {}", sl + 1, if osc == 0 { "A" } else { "B" }) } else { "Import failed.".to_string() });
+        }
+    };
+    { let f = do_load.clone(); b_load.set_callback(move |_| f()); }
+    { let f = do_load.clone(); list.set_callback(move |_| { if app::event() == Event::Released && app::event_clicks() { f(); } }); }
+    { let mut w = win.clone(); b_close.set_callback(move |_| w.hide()); }
+    while win.shown() { app::wait(); }
+    app::redraw();
+}
+
 // ------------------------------------------------------------------ views
 
 fn wt_view(c: &Ctx, x: i32, y: i32, w: i32, h: i32, osc: usize) {
@@ -349,7 +465,11 @@ fn wt_view(c: &Ctx, x: i32, y: i32, w: i32, h: i32, osc: usize) {
         let dim = sh.params.get(p.on) < 0.5;
         // ghost frames either side of the current position
         for (off, c) in [(-0.06f32, 0x24404a), (0.06, 0x24404a), (0.0, if dim { 0x4a5a60 } else { ACC })] {
-            bank.preview(sh.params.get(p.wt) as usize, (pos + off).clamp(0.0, 1.0), &mut buf);
+            let wt = sh.params.get(p.wt) as usize;
+            match if wt >= N_TABLES { sh.user_table(wt - N_TABLES) } else { None } {
+                Some(t) => t.preview((pos + off).clamp(0.0, 1.0), &mut buf),
+                None => bank.preview(wt.min(N_TABLES - 1), (pos + off).clamp(0.0, 1.0), &mut buf),
+            }
             draw::set_draw_color(col(c));
             draw::set_line_style(LineStyle::Solid, if off == 0.0 { 2 } else { 1 });
             draw::begin_line();
@@ -906,7 +1026,8 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     let recovery = Rc::new(RefCell::new({ let mut r = audio::Recovery::new(); if !audio_ok { r.failed(0.0); } r }));
     let t0 = std::time::Instant::now();
     let refresh: Refresh = Rc::new(RefCell::new(Vec::new()));
-    let c = Ctx { sh: sh.clone(), bank: bank.clone(), refresh: refresh.clone() };
+    let c = Ctx { sh: sh.clone(), bank: bank.clone(), refresh: refresh.clone(), slots: Rc::new(RefCell::new(vec![None; N_USER])) };
+    restore_user_tables(&c); // v22
     let hist = Rc::new(RefCell::new(crate::history::History::new(&sh.params.snapshot()))); // v11
     let pressed: Pressed = Rc::new(RefCell::new([0u8; 128]));
 
@@ -1002,7 +1123,13 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         panel(x, r1, 300, r1h, &format!("OSC {}", if o == 0 { "A" } else { "B" }));
         toggle(&c, x + 252, r1 + 3, 40, 14, p.on, "ON");
         wt_view(&c, x + 8, r1 + 22, 284, 52, o);
-        choice(&c, x + 8, r1 + 78, 150, 20, p.wt);
+        choice(&c, x + 8, r1 + 78, 112, 20, p.wt);
+        {
+            let mut ib = button::Button::new(x + 123, r1 + 78, 35, 20, "Imp…");
+            style_button(&mut ib); ib.set_tooltip("Import your own .wav files / a folder of single-cycle waves as a wavetable (User slots)");
+            let c2 = c.clone();
+            ib.set_callback(move |_| import_dialog(&c2, o));
+        }
         choice(&c, x + 162, r1 + 78, 130, 20, p.wmode);
         let k = |i: i32| x + 6 + i * 41;
         let (ya, yb) = (r1 + 104, r1 + 164);

@@ -9,7 +9,7 @@ use crate::drums::Drums;
 use crate::looper::{Cmd as LoopCmd, LState, Looper};
 use crate::perform::Performer;
 use crate::shared::{Event, Shared, SCOPE_LEN};
-use crate::wavetable::{WaveBank, N_FRAMES, TABLE_SIZE};
+use crate::wavetable::{UserTable, WaveBank, N_FRAMES, N_TABLES, N_USER, TABLE_SIZE};
 use std::f32::consts::PI;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -154,6 +154,7 @@ struct UniInfo { n: usize, inc_mul: [f32; MAX_UNI], wl: [f32; MAX_UNI], wr: [f32
 struct BlockCtx<'a> {
     snap: &'a [f32],
     bank: &'a WaveBank,
+    user: &'a [Option<Arc<UserTable>>],
     sr: f32,
     inv_sr: f32,
     bpm: f32,
@@ -162,6 +163,18 @@ struct BlockCtx<'a> {
     bend: f32,
     modwheel: f32,
     glide_k: f32,
+}
+
+impl<'a> BlockCtx<'a> {
+    /// Table slice for wavetable index `wt`: factory tables first, then the user slots (an empty slot plays Basic Shapes).
+    #[inline]
+    fn table(&self, wt: usize, frame: usize, mip: usize) -> &'a [f32] {
+        if wt >= N_TABLES {
+            if let Some(Some(t)) = self.user.get(wt - N_TABLES) { return t.slice(frame, mip); }
+            return self.bank.slice(0, frame, mip);
+        }
+        self.bank.slice(wt, frame, mip)
+    }
 }
 
 // ---------------------------------------------------------------- voice
@@ -304,7 +317,7 @@ impl Voice {
             }
             runs[o] = OscRun {
                 on: true,
-                t0: c.bank.slice(wt, f0, mip), t1: c.bank.slice(wt, f1, mip), ff,
+                t0: c.table(wt, f0, mip), t1: c.table(wt, f1, mip), ff,
                 inc: base * c.inv_sr, uni, mode: wmode, amt: wamt,
             };
         }
@@ -478,6 +491,7 @@ pub struct Engine {
     sr: f32,
     shared: Arc<Shared>,
     bank: Arc<WaveBank>,
+    user: Vec<Option<Arc<UserTable>>>, // v22: user wavetable slots (read-only on the audio thread, swapped via shared.wt_in)
     snap: Vec<f32>,
     /// v10: last consistent parameter targets (kept when a preset write is in flight)
     target: Vec<f32>,
@@ -533,7 +547,7 @@ impl Engine {
         let snap = shared.params.snapshot();
         let snap_b0 = shared.layer.snapshot();
         Engine {
-            sr, shared, bank, target: snap.clone(), nmap: [NM_NONE; 128], nzone: [false; 128], snap,
+            sr, shared, bank, user: vec![None; N_USER], target: snap.clone(), nmap: [NM_NONE; 128], nzone: [false; 128], snap,
             voices: (0..MAX_VOICES).map(|i| Voice::new(0x9E3779B9u32.wrapping_mul(i as u32 + 1))).collect(),
             voices_b: (0..MAX_VOICES).map(|i| { let mut v = Voice::new(0x85EBCA6Bu32.wrapping_mul(i as u32 + 7)); v.age = u64::MAX; v }).collect(),
             snap_b: snap_b0.clone(), target_b: snap_b0, glob_lfo_b: [0.0; 4],
@@ -667,6 +681,12 @@ impl Engine {
     }
 
     fn drain_events(&mut self) {
+        // v22: adopt new user wavetables; the replaced one goes back to the UI thread to be freed there
+        while let Some((slot, t)) = self.shared.wt_in.pop() {
+            if slot < self.user.len() {
+                if let Some(old) = self.user[slot].replace(t) { if let Err(o) = self.shared.wt_out.push(old) { std::mem::forget(o); } }
+            }
+        }
         // AUDIT: events were lost (queue overflow) -> we cannot know which NoteOffs vanished: release everything
         if self.shared.dropped.swap(0, Ordering::Relaxed) > 0 {
             // discard the stale backlog too: its NoteOns have lost their NoteOffs, replaying them would re-hang the notes
@@ -785,7 +805,7 @@ impl Engine {
             let gb_ = self.snap_b[GLIDE];
             let glide_kb = if gb_ <= 0.0015 { 1.0 } else { 1.0 - (-(BLOCK as f32 * inv_sr) / (gb_ * 0.25)).exp() };
             let ctx = BlockCtx {
-                snap: &self.snap_b, bank: &self.bank, sr: self.sr, inv_sr, bpm,
+                snap: &self.snap_b, bank: &self.bank, user: &self.user, sr: self.sr, inv_sr, bpm,
                 glob_lfo: self.glob_lfo_b, ecoef: ecoef_b, bend: self.bend_s,
                 modwheel: self.shared.get_mod(), glide_k: glide_kb,
             };
@@ -793,7 +813,7 @@ impl Engine {
         }
         {
             let ctx = BlockCtx {
-                snap: &self.snap, bank: &self.bank, sr: self.sr, inv_sr, bpm,
+                snap: &self.snap, bank: &self.bank, user: &self.user, sr: self.sr, inv_sr, bpm,
                 glob_lfo: self.glob_lfo, ecoef, bend: self.bend_s,
                 modwheel: self.shared.get_mod(), glide_k,
             };

@@ -58,7 +58,7 @@ impl ParamDef {
     }
 }
 
-pub static WT_NAMES: [&str; 16] = ["Basic Shapes", "Analog Saw>Sq", "Pulse Width", "Harmonic Sweep", "Formant Vowels", "FM Bell", "Organ", "Hollow Glass", "Choir", "Spectral Comb", "Metal FM", "Noise Rough", "E-Piano", "Bowed Strings", "Sync Sweep", "Bass Growl"];
+pub static WT_NAMES: [&str; 32] = ["Basic Shapes", "Analog Saw>Sq", "Pulse Width", "Harmonic Sweep", "Formant Vowels", "FM Bell", "Organ", "Hollow Glass", "Choir", "Spectral Comb", "Metal FM", "Noise Rough", "E-Piano", "Bowed Strings", "Sync Sweep", "Bass Growl", "User 1", "User 2", "User 3", "User 4", "User 5", "User 6", "User 7", "User 8", "User 9", "User 10", "User 11", "User 12", "User 13", "User 14", "User 15", "User 16"];
 pub static WARP_NAMES: [&str; 10] = ["Off", "Sync", "Bend +", "Bend -", "PWM", "Mirror", "Quantize", "FM from other", "AM from other", "Ring other"];
 pub static SUB_SHAPES: [&str; 4] = ["Sine", "Triangle", "Square", "Saw"];
 pub static NOISE_TYPES: [&str; 3] = ["White", "Pink", "Brown"];
@@ -319,7 +319,7 @@ pub static PARAMS: [ParamDef; PARAM_COUNT] = [
     ParamDef { key: "KEY_ROOT", name: "Key", min: 0.0, max: 11.0, def: 0.0, kind: Kind::Enum(&NOTE_NAMES), unit: Unit::None },
     ParamDef { key: "KEY_SCALE", name: "Key Lock", min: 0.0, max: 2.0, def: 0.0, kind: Kind::Enum(&KEY_SCALES), unit: Unit::None },
     ParamDef { key: "A_ON", name: "On", min: 0.0, max: 1.0, def: 1.0, kind: Kind::Bool, unit: Unit::None },
-    ParamDef { key: "A_WT", name: "Wavetable", min: 0.0, max: 15.0, def: 0.0, kind: Kind::Enum(&WT_NAMES), unit: Unit::None },
+    ParamDef { key: "A_WT", name: "Wavetable", min: 0.0, max: 31.0, def: 0.0, kind: Kind::Enum(&WT_NAMES), unit: Unit::None },
     ParamDef { key: "A_POS", name: "WT Pos", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Lin, unit: Unit::Pct },
     ParamDef { key: "A_WMODE", name: "Warp", min: 0.0, max: 9.0, def: 0.0, kind: Kind::Enum(&WARP_NAMES), unit: Unit::None },
     ParamDef { key: "A_WARP", name: "Warp Amt", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Lin, unit: Unit::Pct },
@@ -335,7 +335,7 @@ pub static PARAMS: [ParamDef; PARAM_COUNT] = [
     ParamDef { key: "A_PAN", name: "Pan", min: -1.0, max: 1.0, def: 0.0, kind: Kind::Lin, unit: Unit::Signed },
     ParamDef { key: "A_SPREAD", name: "Spread", min: 0.0, max: 1.0, def: 0.6, kind: Kind::Lin, unit: Unit::Pct },
     ParamDef { key: "B_ON", name: "On", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Bool, unit: Unit::None },
-    ParamDef { key: "B_WT", name: "Wavetable", min: 0.0, max: 15.0, def: 0.0, kind: Kind::Enum(&WT_NAMES), unit: Unit::None },
+    ParamDef { key: "B_WT", name: "Wavetable", min: 0.0, max: 31.0, def: 0.0, kind: Kind::Enum(&WT_NAMES), unit: Unit::None },
     ParamDef { key: "B_POS", name: "WT Pos", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Lin, unit: Unit::Pct },
     ParamDef { key: "B_WMODE", name: "Warp", min: 0.0, max: 9.0, def: 0.0, kind: Kind::Enum(&WARP_NAMES), unit: Unit::None },
     ParamDef { key: "B_WARP", name: "Warp Amt", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Lin, unit: Unit::Pct },

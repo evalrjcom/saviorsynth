@@ -20,6 +20,7 @@ mod recorder;
 mod shared;
 mod ui;
 mod wavetable;
+mod wavimport;
 
 use std::sync::Arc;
 

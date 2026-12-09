@@ -49,6 +49,10 @@ pub struct Shared {
     pub rec_q: ArrayQueue<f32>,
     pub rec_on: std::sync::atomic::AtomicBool,
     pub rec_drop: AtomicU32,    // samples lost to a full queue during the take
+    // ---- v22 user wavetables: UI -> audio hand-over (Arc swap), old tables come back so the audio thread never frees memory
+    pub wt_in: ArrayQueue<(usize, std::sync::Arc<crate::wavetable::UserTable>)>,
+    pub wt_out: ArrayQueue<std::sync::Arc<crate::wavetable::UserTable>>,
+    pub user_tabs: std::sync::Mutex<Vec<Option<std::sync::Arc<crate::wavetable::UserTable>>>>, // UI-side view (previews, names)
 }
 
 /// CCs that keep their fixed meaning (bank select, mod wheel, sustain, channel-mode messages).
@@ -84,7 +88,22 @@ impl Shared {
             rec_q: ArrayQueue::new(1 << 19),
             rec_on: std::sync::atomic::AtomicBool::new(false),
             rec_drop: AtomicU32::new(0),
+            wt_in: ArrayQueue::new(64),
+            wt_out: ArrayQueue::new(64),
+            user_tabs: std::sync::Mutex::new(vec![None; crate::wavetable::N_USER]),
         })
+    }
+    /// v22: installs a user wavetable into slot `slot` (0-based). Returns false if the hand-over queue is full.
+    pub fn install_table(&self, slot: usize, t: std::sync::Arc<crate::wavetable::UserTable>) -> bool {
+        if slot >= crate::wavetable::N_USER { return false; }
+        if self.wt_in.push((slot, t.clone())).is_err() { return false; }
+        if let Ok(mut g) = self.user_tabs.lock() { g[slot] = Some(t); }
+        // free whatever the audio thread has retired (UI-side drop)
+        while self.wt_out.pop().is_some() {}
+        true
+    }
+    pub fn user_table(&self, slot: usize) -> Option<std::sync::Arc<crate::wavetable::UserTable>> {
+        self.user_tabs.lock().ok().and_then(|g| g.get(slot).cloned().flatten())
     }
     /// Never blocks. AUDIT: if the queue is full (flood) the loss is now *recorded*, so the engine can release
     /// everything instead of leaving a note hanging because its NoteOff was silently dropped.

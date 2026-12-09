@@ -1,4 +1,4 @@
-# saviorsynth_v21 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v22 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v21_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v21_linux_x86_64 && ./saviorsynth_v21_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v22_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v22_linux_x86_64 && ./saviorsynth_v22_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -194,10 +194,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v21 --list                         list presets
-saviorsynth_v21 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v21 --render all outdir/           render every preset
-saviorsynth_v21 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v22 --list                         list presets
+saviorsynth_v22 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v22 --render all outdir/           render every preset
+saviorsynth_v22 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building
@@ -235,3 +235,13 @@ derived from it. `tools/bump_version.sh N` rewrites every reference (including t
 - **Oversampled warp:** any oscillator warp mode other than Off renders at 2x and is decimated (about 7-12 dB cleaner).
 - **New filters:** `Ladder 24` and `Ladder 12` - zero-delay-feedback ladder with saturating feedback; resonance self-oscillates near maximum.
 - **Measure it:** `saviorsynth --alias-report` prints a bin-aligned FFT alias-to-signal ratio (dB, lower = cleaner) for saw, each warp mode, each distortion and filter drive at C6 and C7.
+
+
+## Importing your own wavetables (v22)
+saviorsynth ships **no** audio files. Instead, each oscillator has an **Imp…** button next to its wavetable menu:
+- **Pick folder…** scans the folder and all sub-folders (so you can point it at a whole library such as the CC0 *Adventure Kid Waveforms* set). Every folder with two or more `.wav` files is listed as a `[morph]` item (up to 32 files, evenly spaced, cross-faded into one morphing table); every individual file is listed too.
+- **Pick .wav file…** loads one file. A file whose length is a multiple of 2048 samples is a multi-frame wavetable (Serum / Vital style; a `clm ` chunk with another frame size is honoured). Anything else is treated as a single cycle of any length and resampled to 2048.
+- Choose a **User 1-16** slot, press **Load** (or double-click). The oscillator switches to that slot immediately; the table is also selectable from the wavetable menu. An empty User slot plays *Basic Shapes*.
+- Slots are remembered between sessions (`user_tables.txt` in the config folder, paths only - the audio is re-read at start-up; missing files are skipped).
+- Formats: PCM 8/16/24/32-bit and float 32/64, any channel count (mixed to mono). Tables are DC-free, peak-normalised and band-limited with the same mip chain as the factory tables, so imported waves do not alias.
+- Safety: files over 64 MB are refused, chunk sizes are bounds-checked, symlinks are not followed, scans are limited in depth and count, and NaN/Inf samples become silence. Presets that use a User slot store only the slot number, so they sound right only if that slot holds the same table.

@@ -2,7 +2,7 @@
 """Generates src/params.rs (parameter table + index constants). Run: python3 tools/gen_params.py"""
 import os, sys
 ENUMS = {
- "WT_NAMES": ["Basic Shapes","Analog Saw>Sq","Pulse Width","Harmonic Sweep","Formant Vowels","FM Bell","Organ","Hollow Glass","Choir","Spectral Comb","Metal FM","Noise Rough","E-Piano","Bowed Strings","Sync Sweep","Bass Growl"],
+ "WT_NAMES": ["Basic Shapes","Analog Saw>Sq","Pulse Width","Harmonic Sweep","Formant Vowels","FM Bell","Organ","Hollow Glass","Choir","Spectral Comb","Metal FM","Noise Rough","E-Piano","Bowed Strings","Sync Sweep","Bass Growl"]+["User %d"%i for i in range(1,17)],
  "WARP_NAMES": ["Off","Sync","Bend +","Bend -","PWM","Mirror","Quantize","FM from other","AM from other","Ring other"],
  "SUB_SHAPES": ["Sine","Triangle","Square","Saw"],
  "NOISE_TYPES": ["White","Pink","Brown"],
@@ -46,7 +46,7 @@ add("KEY_ROOT","Key",0,11,0,en("NOTE_NAMES"))
 add("KEY_SCALE","Key Lock",0,2,0,en("KEY_SCALES"))
 for X,on in (("A",1),("B",0)):
     add(X+"_ON","On",0,1,on,"Bool")
-    add(X+"_WT","Wavetable",0,15,0,en("WT_NAMES"))
+    add(X+"_WT","Wavetable",0,31,0,en("WT_NAMES"))
     add(X+"_POS","WT Pos",0,1,0,"Lin","Pct")
     add(X+"_WMODE","Warp",0,9,0,en("WARP_NAMES"))
     add(X+"_WARP","Warp Amt",0,1,0,"Lin","Pct")

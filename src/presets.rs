@@ -376,7 +376,7 @@ pub fn factory() -> Vec<Preset> {
     });
 
     // ------------------------------------------------------------ Wavetable showcase (one per table, slow scan)
-    for (i, name) in WT_NAMES.iter().enumerate() {
+    for (i, name) in WT_NAMES.iter().take(crate::wavetable::N_TABLES).enumerate() {
         let nm = format!("WT {}", name);
         let mut b = B::new(&nm);
         b.osc('A', name, 0.0, 3.0, 0.15, 0.65).n("A_RAND", 0.6).filt("LP 24", 9000.0, 0.1).env(1, 0.01, 1.0, 1.0, 0.35)
