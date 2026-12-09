@@ -38,7 +38,7 @@ fn carries_perf(cat: &str) -> bool { matches!(cat, "Chords" | "Progressions" | "
 /// while a progression/arpeggiator is playing, a plain *instrument* preset keeps the stage and its latched keys, so you
 /// can change sounds without it stopping. Returns true when the performance stage was active (-> soft sound change).
 /// v10: Transpose and Key Lock belong to the player, not the patch: they survive *every* preset load (even Beats / User).
-fn is_session(i: usize) -> bool { let k = PARAMS[i].key; k == "TRANSPOSE" || k == "KEY_ROOT" || k == "KEY_SCALE" || k.starts_with("SPLIT_") }
+fn is_session(i: usize) -> bool { let k = PARAMS[i].key; k == "TRANSPOSE" || k == "KEY_ROOT" || k == "KEY_SCALE" || k.starts_with("SPLIT_") || k.starts_with("LAYER_") }
 
 /// v15: preset morphing - two captured sounds and the blend position between them.
 #[derive(Default)]
@@ -925,9 +925,11 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     let mut b_init = button::Button::new(838, 12, 50, 24, "Init");
     for b in [&mut prev, &mut next, &mut b_save, &mut b_load, &mut b_rand, &mut b_init] { style_button(b); }
     style_choice(&mut cat_choice); style_choice(&mut preset_choice);
-    let mut b_synth = button::Button::new(900, 12, 84, 24, "SYNTH");
-    let mut b_drums = button::Button::new(988, 12, 100, 24, "DRUMS + LOOP");
-    style_button(&mut b_synth); style_button(&mut b_drums);
+    let mut b_synth = button::Button::new(900, 12, 62, 24, "SYNTH");
+    let mut b_drums = button::Button::new(966, 12, 66, 24, "DRUMS");
+    let mut b_layer = button::Button::new(1036, 12, 62, 24, "LAYER");
+    style_button(&mut b_synth); style_button(&mut b_drums); style_button(&mut b_layer);
+    b_drums.set_tooltip("Drum machine + looper");
     let mut midi_choice = menu::Choice::new(1096, 14, 92, 22, "");
     let mut chan_choice = menu::Choice::new(1192, 14, 40, 22, "");
     style_choice(&mut midi_choice); style_choice(&mut chan_choice);
@@ -1218,6 +1220,64 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     g_drum.end();
     g_drum.hide();
 
+    // ---------------------------------------------------- v18 page: LAYER (second synth + crossfade)
+    let mut g_layer = group::Group::new(0, 50, 1240, 554, "");
+    {
+        panel(8, 56, 1224, 150, "LAYER  -  two synths on one keyboard");
+        let t = |t: &str, x: i32, y: i32, w: i32| { label(x, y, w, 12, t, DIM, 9); };
+        let mut on = toggle(&c, 22, 96, 96, 30, LAYER_ON, "LAYER B");
+        on.set_tooltip("Play a second complete patch (layer B) together with the main patch (layer A)");
+        t("A  <----  CROSSFADE (equal power)  ---->  B", 140, 84, 400);
+        ctl(&c, 140, 98, 700, 26, LAYER_MIX, "", Style::HSlider);
+        readout(&c, 850, 99, 70, 24, LAYER_MIX);
+        let mut vx = toggle(&c, 940, 96, 176, 30, LAYER_VEL, "VELOCITY CROSSFADE");
+        vx.set_tooltip("Soft playing = layer A, hard playing = layer B. The crossfade slider becomes the crossover velocity.");
+        label(20, 140, 1190, 14, "Layer A is the main patch (edit it on the SYNTH page). Layer B has its own oscillators, filter, envelopes, LFOs and mod matrix.", TXT, 11);
+        label(20, 158, 1190, 14, "Effects, drums, looper, arpeggiator / chords and all global settings come from the main patch and apply to both layers. Layer B plays the same notes as A (polyphony is unchanged), at roughly twice the CPU per note.", DIM, 10);
+        label(20, 176, 1190, 14, "Tip: right-click the crossfade slider to MIDI-learn it (e.g. a mod wheel substitute) and morph between the two sounds live.", DIM, 10);
+
+        panel(8, 216, 1224, 120, "LAYER B  -  patch");
+        t("CATEGORY", 22, 244, 100); t("PRESET", 238, 244, 100);
+        let mut cat = menu::Choice::new(22, 258, 208, 24, ""); style_choice(&mut cat);
+        let mut pre = menu::Choice::new(238, 258, 330, 24, ""); style_choice(&mut pre);
+        let mut cats: Vec<String> = vec![];
+        for p in &list { if !cats.contains(&p.cat) { cats.push(p.cat.clone()); } }
+        cat.add_choice("All"); for c_ in &cats { cat.add_choice(&esc(c_)); }
+        cat.set_value(0);
+        let filt: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new((0..list.len()).collect()));
+        for &i in filt.borrow().iter() { pre.add_choice(&esc(&list[i].name)); }
+        pre.set_value(-1);
+        let name_lbl = label(22, 292, 560, 16, "Layer B patch: Init (default)", ACC2, 11);
+        {
+            let (list2, filt2, mut pre2, cats2) = (list.clone(), filt.clone(), pre.clone(), cats.clone());
+            cat.set_callback(move |cc| {
+                let v = cc.value().max(0) as usize;
+                let f: Vec<usize> = (0..list2.len()).filter(|&i| v == 0 || cats2.get(v - 1).map_or(false, |c_| *c_ == list2[i].cat)).collect();
+                pre2.clear(); for &i in &f { pre2.add_choice(&esc(&list2[i].name)); }
+                pre2.set_value(-1); *filt2.borrow_mut() = f;
+            });
+        }
+        {
+            let (list2, filt2, sh2, mut nl) = (list.clone(), filt.clone(), sh.clone(), name_lbl.clone());
+            pre.set_callback(move |pc| {
+                let v = pc.value();
+                let Some(&idx) = (v >= 0).then(|| filt2.borrow().get(v as usize).copied()).flatten().as_ref() else { return };
+                sh2.layer.load(&list2[idx].vals);
+                nl.set_label(&format!("Layer B patch: {}", list2[idx].name)); nl.redraw();
+            });
+        }
+        let mut b_copy = button::Button::new(600, 258, 150, 24, "Copy main -> B");
+        style_button(&mut b_copy);
+        b_copy.set_tooltip("Load the current main patch into layer B (then change layer A on the SYNTH page to build a stack)");
+        { let (sh2, mut nl) = (sh.clone(), name_lbl.clone()); b_copy.set_callback(move |_| { sh2.layer.load(&sh2.params.snapshot()); nl.set_label("Layer B patch: copy of the main patch"); nl.redraw(); }); }
+        let mut b_init = button::Button::new(758, 258, 110, 24, "Init B");
+        style_button(&mut b_init);
+        { let (sh2, mut nl) = (sh.clone(), name_lbl.clone()); b_init.set_callback(move |_| { sh2.layer.reset(); nl.set_label("Layer B patch: Init (default)"); nl.redraw(); }); }
+        label(900, 258, 320, 40, "Layer B is a session setting: it is not saved inside presets\nand is empty (Init) again after a restart.", DIM, 10);
+    }
+    g_layer.end();
+    g_layer.hide();
+
     // ---------------------------------------------------- performance: chords / progressions / arpeggiator
     let r4 = 604;
     let ph = 124;
@@ -1287,15 +1347,18 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
 
     // page switching
     {
-        let (mut gs, mut gd, mut bs, mut bd) = (g_synth.clone(), g_drum.clone(), b_synth.clone(), b_drums.clone());
-        let mut show = move |drums: bool| {
-            if drums { gs.hide(); gd.show(); } else { gd.hide(); gs.show(); }
-            bs.set_color(col(if drums { PANEL } else { ACC })); bd.set_color(col(if drums { ACC } else { PANEL }));
-            bs.redraw(); bd.redraw(); app::redraw();
+        let (mut gs, mut gd, mut gl) = (g_synth.clone(), g_drum.clone(), g_layer.clone());
+        let (mut bs, mut bd, mut bl) = (b_synth.clone(), b_drums.clone(), b_layer.clone());
+        let mut show = move |page: usize| {
+            gs.hide(); gd.hide(); gl.hide();
+            match page { 1 => gd.show(), 2 => gl.show(), _ => gs.show() }
+            bs.set_color(col(if page == 0 { ACC } else { PANEL })); bd.set_color(col(if page == 1 { ACC } else { PANEL })); bl.set_color(col(if page == 2 { ACC } else { PANEL }));
+            bs.redraw(); bd.redraw(); bl.redraw(); app::redraw();
         };
-        let mut s1 = show.clone(); b_synth.set_callback(move |_| s1(false));
-        let mut s2 = show.clone(); b_drums.set_callback(move |_| s2(true));
-        show(false);
+        let mut s1 = show.clone(); b_synth.set_callback(move |_| s1(0));
+        let mut s2 = show.clone(); b_drums.set_callback(move |_| s2(1));
+        let mut s3 = show.clone(); b_layer.set_callback(move |_| s3(2));
+        show(0);
     }
 
     // ---------------------------------------------------- preset browser wiring

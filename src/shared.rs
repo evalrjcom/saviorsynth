@@ -21,6 +21,7 @@ pub const SCOPE_LEN: usize = 1024;
 
 pub struct Shared {
     pub params: ParamStore,
+    pub layer: ParamStore,    // v18: the second synth layer's patch (only its sound parameters are used)
     pub events: ArrayQueue<Event>,
     pub bend: AtomicU32,      // f32 -1..1
     pub modwheel: AtomicU32,  // f32 0..1
@@ -57,6 +58,7 @@ impl Shared {
     pub fn new() -> Arc<Shared> {
         Arc::new(Shared {
             params: ParamStore::new(),
+            layer: ParamStore::new(),
             events: ArrayQueue::new(1024),
             bend: AtomicU32::new(0f32.to_bits()),
             modwheel: AtomicU32::new(0f32.to_bits()),

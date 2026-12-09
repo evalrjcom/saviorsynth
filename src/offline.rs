@@ -350,6 +350,73 @@ mod tests {
         assert!(shared.rec_drop.load(Ordering::Relaxed) > 0);
     }
 
+    /// v18: renders a held note with a main patch tweak set, a layer-B patch tweak set and the layer params.
+    fn render_layered(note: u8, vel: u8, main: &[(usize, f32)], layer_b: &[(usize, f32)], lay: &[(usize, f32)]) -> Vec<f32> {
+        let bank = Arc::new(WaveBank::generate());
+        let shared = Shared::new();
+        let mut v = default_patch(); for (i, x) in main { v[*i] = *x; } for (i, x) in lay { v[*i] = *x; }
+        let mut b = default_patch(); for (i, x) in layer_b { b[*i] = *x; }
+        shared.params.load(&v); shared.layer.load(&b);
+        let mut eng = Engine::new(48000.0, shared.clone(), bank);
+        shared.note_on(note, vel);
+        let mut out = vec![];
+        let mut buf = vec![0.0f32; 2 * 2400];
+        for _ in 0..4 { eng.fill(&mut buf); out.extend_from_slice(&buf); }
+        out
+    }
+
+    /// v18: crossfade ends are the pure patches, the middle is equal-power, off means off, and layer B has its own patch.
+    #[test]
+    fn layer_crossfade_blends_two_patches() {
+        let a_tw = [(A_LEVEL, 0.9)];                 // main patch
+        let b_tw = [(A_LEVEL, 0.4), (A_OCT, 1.0)];   // layer patch: quieter, an octave up
+        let on = |m: f32| [(LAYER_ON, 1.0), (LAYER_MIX, m)];
+        let pure_a = render_note(60, &a_tw);
+        let pure_b = render_note(60, &b_tw);
+        assert!(!same(&pure_a, &pure_b), "test patches must differ");
+        assert!(same(&render_layered(60, 100, &a_tw, &b_tw, &on(0.0)), &pure_a), "mix 0 = main patch only");
+        assert!(same(&render_layered(60, 100, &a_tw, &b_tw, &on(1.0)), &pure_b), "mix 1 = layer B only");
+        assert!(same(&render_layered(60, 100, &a_tw, &b_tw, &[(LAYER_ON, 0.0), (LAYER_MIX, 1.0)]), &pure_a), "layer off = main patch only");
+        // equal power at 0.5: both patches present at cos/sin(45 deg) = 0.7071 each (both patches are plain oscillators here, so the sum matches)
+        let mid = render_layered(60, 100, &a_tw, &b_tw, &on(0.5));
+        let want: Vec<f32> = pure_a.iter().zip(&pure_b).map(|(x, y)| 0.70710678 * (x + y)).collect();
+        let err = mid.iter().zip(&want).fold(0.0f32, |m, (x, y)| m.max((x - y).abs()));
+        assert!(err < 0.02, "mid blend off by {err}");
+        // velocity crossfade: crossover at 0.5 -> soft (vel 20) is pure A, hard (vel 127) is pure B
+        let vx = [(LAYER_ON, 1.0), (LAYER_MIX, 0.5), (LAYER_VEL, 1.0)];
+        assert!(same(&render_layered(60, 10, &a_tw, &b_tw, &vx), &render_note_vel(60, 10, &a_tw)), "soft note -> layer A");
+        assert!(same(&render_layered(60, 127, &a_tw, &b_tw, &vx), &render_note_vel(60, 127, &b_tw)), "hard note -> layer B");
+    }
+
+    fn render_note_vel(note: u8, vel: u8, tweak: &[(usize, f32)]) -> Vec<f32> { render_layered(note, vel, tweak, &[], &[(LAYER_ON, 0.0)]) }
+
+    /// v18: layer B follows the key: released with A, no stuck voices, and survives voice stealing / sustain / panic.
+    #[test]
+    fn layer_voices_follow_the_keys_and_never_stick() {
+        let bank = Arc::new(WaveBank::generate());
+        let shared = Shared::new();
+        let mut v = default_patch(); v[LAYER_ON] = 1.0; v[LAYER_MIX] = 0.5; v[VOICES] = 4.0;
+        shared.params.load(&v);
+        let mut b = default_patch(); b[E2_R] = 0.3;
+        shared.layer.load(&b);
+        let mut eng = Engine::new(48000.0, shared.clone(), bank);
+        let mut buf = vec![0.0f32; 2 * 480];
+        for round in 0..3 {
+            for n in 48..60u8 { shared.note_on(n + round, 100); eng.fill(&mut buf); } // 12 notes into 4 voices: heavy stealing
+            shared.push(crate::shared::Event::Sustain(true)); eng.fill(&mut buf);
+            for n in 48..60u8 { shared.note_off(n + round); eng.fill(&mut buf); }
+            shared.push(crate::shared::Event::Sustain(false));
+            for _ in 0..1500 { eng.fill(&mut buf); }
+            assert_eq!(shared.voices.load(Ordering::Relaxed), 0, "round {round}: A voices stuck");
+            assert!(eng.layer_active() == 0, "round {round}: B voices stuck ({})", eng.layer_active());
+        }
+        // panic while holding keys kills both layers
+        for n in 60..64u8 { shared.note_on(n, 100); } eng.fill(&mut buf);
+        shared.push(crate::shared::Event::AllOff);
+        for _ in 0..3000 { eng.fill(&mut buf); }
+        assert_eq!(eng.layer_active(), 0);
+    }
+
     /// v15: a morph between two real presets renders cleanly; the ends are identical to the source presets.
     #[test]
     fn morphed_patch_renders_and_ends_match_the_sources() {

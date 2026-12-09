@@ -1,4 +1,4 @@
-# saviorsynth_v17 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v18 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v17_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v17_linux_x86_64 && ./saviorsynth_v17_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v18_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v18_linux_x86_64 && ./saviorsynth_v18_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -124,6 +124,17 @@ slider (in the Chords and Arpeggiator panels and on the Drums page) or with **Ta
 It applies to arp notes, chord strums (one key -> chord notes arrive spread out) and drum hits. Delayed notes are cancelled
 cleanly on key release, so humanizing never causes hanging notes.
 
+### Layers: two synths with a crossfade (v18)
+The **LAYER** page adds a second complete synth. **Layer A** is the main patch you edit on the SYNTH page; **Layer B** has its
+own patch (pick any preset, or *Copy main -> B*, or *Init B*) with its own oscillators, filter, envelopes, LFOs and mod matrix.
+Switch **LAYER B** on and both play every note together; the **crossfade** slider mixes them with equal power (0 % = A only,
+100 % = B only, 50 % = both at -3 dB). **Velocity crossfade** makes the slider a crossover velocity instead: soft playing is
+layer A, hard playing is layer B. The crossfade can be MIDI-learned (right-click) to morph the two sounds live.
+Layer B mirrors layer A's notes (same keys, sustain pedal, chords, arps, latch, split), so polyphony is unchanged but CPU use is
+roughly doubled. Effects, drums, looper and all global settings come from the main patch and apply to the blend. The layer's
+settings (on / crossfade / velocity mode) are kept across preset changes; the layer B patch itself is a session setting and
+returns to Init after a restart. With layering off, nothing extra is rendered.
+
 ### Recording to WAV (v17)
 **REC WAV** (Output panel) records the final master output — including drums, looper and effects — to a 16-bit stereo WAV
 named `saviorsynth_rec_<time>.wav` in your Music folder (home folder if there is none). The button shows elapsed time; click
@@ -177,10 +188,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v17 --list                         list presets
-saviorsynth_v17 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v17 --render all outdir/           render every preset
-saviorsynth_v17 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v18 --list                         list presets
+saviorsynth_v18 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v18 --render all outdir/           render every preset
+saviorsynth_v18 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building

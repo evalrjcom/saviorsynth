@@ -146,6 +146,10 @@ add("HUM_TIME","Humanize Time",0,1,0,"Lin","Pct")
 add("HUM_VEL","Humanize Velocity",0,1,0,"Lin","Pct")
 add("HUM_GATE","Humanize Gate",0,1,0,"Lin","Pct")
 # ---- v16: split keyboard (session-level): keys below the split point feed chord/progression/arp (latchable), keys at/above play a direct lead
+# ---- v18: second synth layer (session-level): layer B has its own full patch (shared.layer); LAYER_MIX crossfades A <-> B
+add("LAYER_ON","Layer B",0,1,0,"Bool")
+add("LAYER_MIX","Layer Crossfade",0,1,0.5,"Lin","Pct")
+add("LAYER_VEL","Velocity Crossfade",0,1,0,"Bool")
 add("SPLIT_ON","Split Keyboard",0,1,0,"Bool")
 add("SPLIT_KEY","Split Point",1,127,60,"Int","Note")
 add("SPLIT_OCT","Lead Octave",-2,2,0,"Int","Oct")

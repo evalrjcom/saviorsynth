@@ -169,6 +169,7 @@ struct BlockCtx<'a> {
 struct Voice {
     active: bool, gate: bool, sustained: bool,
     note: u8, vel: f32, age: u64,
+    gmul: f32, // v18: layer crossfade gain applied to this voice's output (1.0 when layering is off)
     lead: bool, // v16: started from the split keyboard's lead zone (so a lead NoteOff never releases a same-numbered chord voice)
     pitch: f32,
     env: [Env; 3],
@@ -186,7 +187,7 @@ struct Voice {
 impl Voice {
     fn new(seed: u32) -> Voice {
         Voice {
-            active: false, gate: false, sustained: false, lead: false, note: 60, vel: 1.0, age: 0, pitch: 60.0,
+            active: false, gate: false, sustained: false, gmul: 1.0, lead: false, note: 60, vel: 1.0, age: 0, pitch: 60.0,
             env: [Env::new(); 3],
             lfo_ph: [0.0; 4], lfo_last: [0.0; 4], lfo_cur: [0.0; 4], lfo_next: [0.0; 4],
             t_since: 0.0, rnd: 0.0, rng: seed | 1,
@@ -385,7 +386,7 @@ impl Voice {
                 if two { wl = self.flt[0][1].tick(&co2, wl, fmode); wr = self.flt[1][1].tick(&co2, wr, fmode); }
                 yl = fl + (wl - fl) * fmix; yr = fr + (wr - fr) * fmix;
             }
-            let gain = env1 * amp_gain;
+            let gain = env1 * amp_gain * self.gmul;
             ol[i] += (yl + dl) * gain * pl;
             or_[i] += (yr + dr) * gain * pr;
         }
@@ -443,6 +444,8 @@ pub struct Engine {
     nzone: [bool; 128], // v16: key went down in the split keyboard's lead zone
 
     voices: Vec<Voice>,
+    // v18: layer B mirrors voice i of layer A (same note / gate / age), rendered with its own patch
+    voices_b: Vec<Voice>, snap_b: Vec<f32>, target_b: Vec<f32>, glob_lfo_b: [f32; 4],
     fx: Fx,
     glob_lfo: [f32; 4],
     stack: Vec<(u8, u8)>,
@@ -486,9 +489,12 @@ impl Engine {
 
     pub fn new(sr: f32, shared: Arc<Shared>, bank: Arc<WaveBank>) -> Engine {
         let snap = shared.params.snapshot();
+        let snap_b0 = shared.layer.snapshot();
         Engine {
             sr, shared, bank, target: snap.clone(), nmap: [NM_NONE; 128], nzone: [false; 128], snap,
             voices: (0..MAX_VOICES).map(|i| Voice::new(0x9E3779B9u32.wrapping_mul(i as u32 + 1))).collect(),
+            voices_b: (0..MAX_VOICES).map(|i| { let mut v = Voice::new(0x85EBCA6Bu32.wrapping_mul(i as u32 + 7)); v.age = u64::MAX; v }).collect(),
+            snap_b: snap_b0.clone(), target_b: snap_b0, glob_lfo_b: [0.0; 4],
             fx: Fx::new(sr), glob_lfo: [0.0; 4],
             stack: Vec::with_capacity(64), perf: Performer::new(), drums: Drums::new(), looper: Looper::new(sr), perf_act: false, latch: false, sustain: false, last_pitch: 60.0, age: 0, bend_s: 0.0,
             stage_l: [0.0; BLOCK], stage_r: [0.0; BLOCK], pos: BLOCK, pk_l: 0.0, pk_r: 0.0, scope_ctr: 0,
@@ -667,6 +673,41 @@ impl Engine {
         }
     }
 
+    /// v18: keep layer B's voices mirroring layer A's lifecycle, set the equal-power crossfade gains and refresh B's patch.
+    fn sync_layer(&mut self) {
+        if self.snap[LAYER_ON] < 0.5 {
+            for (a, b) in self.voices.iter_mut().zip(self.voices_b.iter_mut()) { a.gmul = 1.0; b.active = false; b.gate = false; b.age = u64::MAX; }
+            return;
+        }
+        self.shared.layer.read_consistent(&mut self.target_b);
+        for i in 0..PARAM_COUNT {
+            let r = self.target_b[i];
+            if PARAMS[i].is_discrete() { self.snap_b[i] = r; } else { self.snap_b[i] += (r - self.snap_b[i]) * SMOOTH; }
+        }
+        let mix = self.snap[LAYER_MIX].clamp(0.0, 1.0);
+        let velx = self.snap[LAYER_VEL] >= 0.5;
+        for i in 0..MAX_VOICES {
+            let (a, b) = (&mut self.voices[i], &mut self.voices_b[i]);
+            // slider: one position for all notes; velocity mode: the mix is the crossover velocity, soft = A, hard = B
+            let p = if velx { ((a.vel - mix) * 2.0 + 0.5).clamp(0.0, 1.0) } else { mix };
+            let (ga, gb) = ((p * std::f32::consts::FRAC_PI_2).cos(), (p * std::f32::consts::FRAC_PI_2).sin());
+            a.gmul = ga; b.gmul = gb;
+            if a.active {
+                // start B for a new note (or late, when the crossfade was opened while the key is held)
+                if b.age != a.age { // (a B voice that already finished its own envelope is not restarted while A is still held)
+                    let fresh = a.t_since == 0.0;
+                    if gb > 1e-3 && (a.gate || fresh) {
+                        b.start(a.note, (a.vel * 127.0).round() as u8, a.pitch, &self.snap_b, a.age);
+                        b.lead = a.lead;
+                        if !a.gate { b.release(); }
+                    }
+                } else if !a.gate && b.gate { b.release(); }
+            } else if b.active && b.gate { b.release(); } // A finished: B must not outlive its key
+        }
+    }
+
+    #[cfg(test)] pub fn layer_active(&self) -> usize { self.voices_b.iter().filter(|v| v.active).count() }
+
     fn render_block(&mut self) {
         // v10: take one consistent copy of the whole parameter set (a preset load in flight keeps last block's values)
         self.shared.params.read_consistent(&mut self.target);
@@ -676,6 +717,7 @@ impl Engine {
         }
         self.drain_events();
         self.run_performance();
+        self.sync_layer();
         let inv_sr = 1.0 / self.sr;
         let bpm = self.snap[BPM];
         let target_bend = self.shared.get_bend() * self.snap[BEND];
@@ -690,6 +732,23 @@ impl Engine {
         let glide_k = if g <= 0.0015 { 1.0 } else { 1.0 - (-(BLOCK as f32 * inv_sr) / (g * 0.25)).exp() };
         let mut bl = [0.0f32; BLOCK]; let mut br = [0.0f32; BLOCK];
         let mut nact = 0u32;
+        if self.snap[LAYER_ON] >= 0.5 && self.voices_b.iter().any(|v| v.active) {
+            // v18: layer B renders with its own patch (envelopes, LFOs, glide, modulation); effects stay the main patch's
+            for i in 0..4 {
+                let rate = lfo_rate(&self.snap_b, i, bpm);
+                let p = self.glob_lfo_b[i] + rate * BLOCK as f32 * inv_sr;
+                self.glob_lfo_b[i] = p - p.floor();
+            }
+            let ecoef_b = [EnvCoef::from(&self.snap_b, &ENV[0], self.sr), EnvCoef::from(&self.snap_b, &ENV[1], self.sr), EnvCoef::from(&self.snap_b, &ENV[2], self.sr)];
+            let gb_ = self.snap_b[GLIDE];
+            let glide_kb = if gb_ <= 0.0015 { 1.0 } else { 1.0 - (-(BLOCK as f32 * inv_sr) / (gb_ * 0.25)).exp() };
+            let ctx = BlockCtx {
+                snap: &self.snap_b, bank: &self.bank, sr: self.sr, inv_sr, bpm,
+                glob_lfo: self.glob_lfo_b, ecoef: ecoef_b, bend: self.bend_s,
+                modwheel: self.shared.get_mod(), glide_k: glide_kb,
+            };
+            for v in self.voices_b.iter_mut() { if v.active { v.render(&ctx, &mut bl, &mut br); } }
+        }
         {
             let ctx = BlockCtx {
                 snap: &self.snap, bank: &self.bank, sr: self.sr, inv_sr, bpm,
@@ -702,7 +761,7 @@ impl Engine {
         }
         // safety net: never let a NaN/inf reach the FX state or the speakers
         if bl.iter().chain(br.iter()).any(|x| !x.is_finite()) {
-            for v in self.voices.iter_mut() { v.active = false; }
+            for v in self.voices.iter_mut().chain(self.voices_b.iter_mut()) { v.active = false; }
             bl = [0.0; BLOCK]; br = [0.0; BLOCK];
         }
         self.shared.voices.store(nact, Ordering::Relaxed);
