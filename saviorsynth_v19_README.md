@@ -1,4 +1,4 @@
-# saviorsynth_v18 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v19 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v18_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v18_linux_x86_64 && ./saviorsynth_v18_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v19_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v19_linux_x86_64 && ./saviorsynth_v19_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -132,8 +132,10 @@ Switch **LAYER B** on and both play every note together; the **crossfade** slide
 layer A, hard playing is layer B. The crossfade can be MIDI-learned (right-click) to morph the two sounds live.
 Layer B mirrors layer A's notes (same keys, sustain pedal, chords, arps, latch, split), so polyphony is unchanged but CPU use is
 roughly doubled. Effects, drums, looper and all global settings come from the main patch and apply to the blend. The layer's
-settings (on / crossfade / velocity mode) are kept across preset changes; the layer B patch itself is a session setting and
-returns to Init after a restart. With layering off, nothing extra is rendered.
+settings (on / crossfade / velocity mode) are kept across ordinary preset changes. **Save** with Layer B switched on stores layer B's
+whole patch inside the preset file (a `[layer]` section), so the stack recalls as one sound from **Load** or the browser, with
+its switches restored; presets without a `[layer]` section leave the layer alone. Layer B returns to Init after a restart unless
+you load such a preset. With layering off, nothing extra is rendered.
 
 ### Recording to WAV (v17)
 **REC WAV** (Output panel) records the final master output — including drums, looper and effects — to a 16-bit stereo WAV
@@ -188,10 +190,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v18 --list                         list presets
-saviorsynth_v18 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v18 --render all outdir/           render every preset
-saviorsynth_v18 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v19 --list                         list presets
+saviorsynth_v19 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v19 --render all outdir/           render every preset
+saviorsynth_v19 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building

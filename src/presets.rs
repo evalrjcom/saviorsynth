@@ -12,7 +12,7 @@ static BAD: AtomicUsize = AtomicUsize::new(0);
 pub fn bad_count() -> usize { BAD.load(Ordering::Relaxed) }
 
 #[derive(Clone)]
-pub struct Preset { pub name: String, pub cat: String, pub vals: Vec<f32> }
+pub struct Preset { pub name: String, pub cat: String, pub vals: Vec<f32>, /** v18: layer B's patch when the preset is a layered stack */ pub layer: Option<Vec<f32>> }
 
 struct B { v: Vec<f32>, name: String }
 
@@ -75,7 +75,7 @@ impl B {
         for (t, mk) in m.iter().enumerate() { self.n(&format!("DR_T{}", t + 1), *mk as f32); }
         self.on("DR_RUN", true).n("BPM", bpm).n("DR_SWING", swing)
     }
-    fn done(&self, cat: &str) -> Preset { Preset { name: self.name.clone(), cat: cat.to_string(), vals: self.v.clone() } }
+    fn done(&self, cat: &str) -> Preset { Preset { name: self.name.clone(), cat: cat.to_string(), vals: self.v.clone(), layer: None } }
 }
 
 pub fn factory() -> Vec<Preset> {
@@ -405,6 +405,11 @@ pub fn sanitize_name(s: &str) -> String {
 pub fn to_text(p: &Preset, app: &str) -> String {
     let mut s = format!("# {} preset\nname={}\ncategory={}\n", app, sanitize_name(&p.name), sanitize_name(&p.cat));
     for (i, def) in PARAMS.iter().enumerate() { s.push_str(&format!("{}={}\n", def.key, p.vals[i])); }
+    // v18: a layered stack stores layer B's whole patch in a second section
+    if let Some(l) = &p.layer {
+        s.push_str("[layer]\n");
+        for (i, def) in PARAMS.iter().enumerate() { s.push_str(&format!("{}={}\n", def.key, l[i])); }
+    }
     s
 }
 
@@ -430,12 +435,18 @@ pub fn from_text(text: &str, fallback_name: &str) -> Result<Preset, String> {
     let mut name = fallback_name.to_string();
     let mut cat = "User".to_string();
     let mut seen = 0usize;
+    let (mut lvals, mut lseen, mut in_layer) = (default_patch(), 0usize, false);
     for (ln, line) in text.lines().enumerate() {
         if ln > 2000 { return Err("too many lines".into()); }
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') { continue; }
+        if line == "[layer]" { in_layer = true; continue; }
         let Some((k, v)) = line.split_once('=') else { continue };
         let (k, v) = (k.trim(), v.trim());
+        if in_layer {
+            if let (Some(i), Ok(x)) = (index_of(k), v.parse::<f32>()) { if x.is_finite() { lvals[i] = PARAMS[i].clamp(x); lseen += 1; } }
+            continue;
+        }
         match k {
             "name" => name = sanitize_name(v),
             "category" => cat = sanitize_name(v),
@@ -445,7 +456,7 @@ pub fn from_text(text: &str, fallback_name: &str) -> Result<Preset, String> {
         }
     }
     if seen == 0 { return Err("no recognised parameters found".into()); }
-    Ok(Preset { name, cat, vals })
+    Ok(Preset { name, cat, vals, layer: (lseen > 0).then_some(lvals) })
 }
 
 #[cfg(test)]
@@ -461,6 +472,22 @@ mod tests {
             assert_eq!(p.vals.len(), PARAM_COUNT);
             for (i, v) in p.vals.iter().enumerate() { assert!(v.is_finite() && *v >= PARAMS[i].min && *v <= PARAMS[i].max, "{} {}", p.name, PARAMS[i].key); }
         }
+    }
+
+    #[test]
+    fn layered_preset_roundtrips_and_plain_ones_stay_plain() {
+        let mut vals = default_patch(); vals[LAYER_ON] = 1.0; vals[LAYER_MIX] = 0.25;
+        let mut l = default_patch(); l[A_LEVEL] = 0.33; l[F_CUT] = PARAMS[F_CUT].clamp(1234.5);
+        let p = Preset { name: "Stack".into(), cat: "User".into(), vals: vals.clone(), layer: Some(l.clone()) };
+        let q = from_text(&to_text(&p, "t"), "x").unwrap();
+        assert_eq!(q.vals, vals); assert_eq!(q.layer.as_ref().unwrap(), &l);
+        let plain = Preset { name: "P".into(), cat: "User".into(), vals, layer: None };
+        assert!(from_text(&to_text(&plain, "t"), "x").unwrap().layer.is_none());
+        // hostile layer section: junk keys / values are ignored, an empty section is no layer, values are clamped
+        let t = "name=h\n".to_string() + "A_LEVEL=0.5\n[layer]\nNOPE=1\nA_LEVEL=abc\nF_CUT=inf\n";
+        assert!(from_text(&t, "x").unwrap().layer.is_none());
+        let t2 = "A_LEVEL=0.5\n[layer]\nA_LEVEL=99\n";
+        assert_eq!(from_text(t2, "x").unwrap().layer.unwrap()[A_LEVEL], PARAMS[A_LEVEL].max);
     }
 
     #[test]

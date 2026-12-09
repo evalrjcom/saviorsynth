@@ -616,6 +616,7 @@ struct Browser {
     cat: usize, // 0 = All
     filtered: Vec<usize>,
     cur: usize,
+    layer_cb: Rc<RefCell<Option<Box<dyn FnMut(&str)>>>>, // v18: tells the LAYER page which patch layer B now holds
     cat_choice: menu::Choice,
     preset_choice: menu::Choice,
     win: window::Window,
@@ -643,6 +644,12 @@ impl Browser {
         let now = self.sh.params.snapshot();
         let perf_on = merge_preset(&mut vals, &now, &self.presets[idx].cat);
         self.sh.params.load(&vals);
+        // v18: a layered preset restores layer B's patch and the layer switches (they are session params, so merge_preset kept the old ones)
+        if let Some(l) = &self.presets[idx].layer {
+            self.sh.layer.load(l);
+            for &k in &[LAYER_ON, LAYER_MIX, LAYER_VEL] { self.sh.params.set(k, self.presets[idx].vals[k]); }
+            if let Some(cb) = self.layer_cb.borrow_mut().as_mut() { cb(&format!("{} (from preset)", self.presets[idx].name)); }
+        }
         // while the chord/arp stage plays, only swap the sound (keys, latch, progression position and arp clock continue)
         let _ = perf_on;
         self.sh.push(SynthEvent::SoundChange); // AUDIT: keeps pedal state; with an idle stage it just releases the old sound
@@ -1221,6 +1228,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     g_drum.hide();
 
     // ---------------------------------------------------- v18 page: LAYER (second synth + crossfade)
+    let layer_cb: Rc<RefCell<Option<Box<dyn FnMut(&str)>>>> = Rc::new(RefCell::new(None));
     let mut g_layer = group::Group::new(0, 50, 1240, 554, "");
     {
         panel(8, 56, 1224, 150, "LAYER  -  two synths on one keyboard");
@@ -1266,6 +1274,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
                 nl.set_label(&format!("Layer B patch: {}", list2[idx].name)); nl.redraw();
             });
         }
+        { let mut nl = name_lbl.clone(); *layer_cb.borrow_mut() = Some(Box::new(move |n: &str| { nl.set_label(&format!("Layer B patch: {n}")); nl.redraw(); })); }
         let mut b_copy = button::Button::new(600, 258, 150, 24, "Copy main -> B");
         style_button(&mut b_copy);
         b_copy.set_tooltip("Load the current main patch into layer B (then change layer A on the SYNTH page to build a stack)");
@@ -1273,7 +1282,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let mut b_init = button::Button::new(758, 258, 110, 24, "Init B");
         style_button(&mut b_init);
         { let (sh2, mut nl) = (sh.clone(), name_lbl.clone()); b_init.set_callback(move |_| { sh2.layer.reset(); nl.set_label("Layer B patch: Init (default)"); nl.redraw(); }); }
-        label(900, 258, 320, 40, "Layer B is a session setting: it is not saved inside presets\nand is empty (Init) again after a restart.", DIM, 10);
+        label(900, 258, 320, 40, "Save (with Layer B on) stores layer B inside the preset file,\nso the whole stack recalls from Load or the browser.", DIM, 10);
     }
     g_layer.end();
     g_layer.hide();
@@ -1363,7 +1372,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
 
     // ---------------------------------------------------- preset browser wiring
     let browser = Rc::new(RefCell::new(Browser {
-        sh: sh.clone(), refresh: refresh.clone(), presets: list, cats: vec![], cat: 0, filtered: vec![], cur: 1,
+        sh: sh.clone(), refresh: refresh.clone(), presets: list, cats: vec![], cat: 0, filtered: vec![], cur: 1, layer_cb: layer_cb.clone(),
         cat_choice: cat_choice.clone(), preset_choice: preset_choice.clone(), win: win.clone(),
     }));
     {
@@ -1393,7 +1402,10 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
             let mut path = fc.filename();
             if path.as_os_str().is_empty() { return; }
             if path.extension().is_none() { path.set_extension("scpreset"); }
-            let p = Preset { name, cat: "User".into(), vals: sh.params.snapshot() };
+            let vals = sh.params.snapshot();
+            // v18: with layering on, the preset carries layer B's patch too (a recallable stack)
+            let layer = (vals[LAYER_ON] >= 0.5).then(|| sh.layer.snapshot());
+            let p = Preset { name, cat: "User".into(), vals, layer };
             if let Err(e) = write_atomic(&path, &presets::to_text(&p, APP_ID)) { dialog::alert_default(&format!("Could not save preset:\n{e}")); }
         });
     }
