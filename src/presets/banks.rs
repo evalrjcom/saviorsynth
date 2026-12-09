@@ -5,6 +5,7 @@
 
 use super::{Preset, B};
 
+pub mod flagship;
 pub mod vintage;
 pub mod hits;
 pub mod playable;

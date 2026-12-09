@@ -1,10 +1,10 @@
-# saviorsynth_v19 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v20 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
 (WASAPI/Win32 on Windows, ALSA/X11 on Linux). Not a VST/AU plugin — it opens its own window and audio device.
 
-> Independent project. The 297 factory presets are
+> Independent project. The 363 factory presets are
 > original patches that recreate the *sound archetypes* popular wavetable synths are known for (supersaw,
 > reese, wobble, 303 acid, pluck, e-piano, riser, …).
 
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v19_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v19_linux_x86_64 && ./saviorsynth_v19_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v20_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v20_linux_x86_64 && ./saviorsynth_v20_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -38,7 +38,7 @@ Double-click any knob to reset it · drag = change · **Shift+drag** = fine · m
 * **FX chain**: distortion (soft, hard, fold, tube, bitcrush, decimate) → stereo chorus → ping-pong delay (free or synced)
   → reverb → DC blocker → soft limiter.
 
-## Presets (297)
+## Presets (363)
 
 Init (3) · Bass (10: Reese, Wobble, Sub, Acid 303, FM Growl, Pluck, Rubber, Dubstep Growl, 808 Sub Boom, Wide Detuned) ·
 Lead (10: Supersaw, Sync, Screamer, Square, Hoover, Portamento, Trance, EDM Brass, Chiptune, Vocal) ·
@@ -49,6 +49,10 @@ Wavetables (16, one showcase patch per wavetable).
 **Vintage banks (60)** — approximations of the *character* of classic hardware (no samples, no vendor presets):
 - **70s Synths (29)** — Minimoog lead/bass/brass, ARP Odyssey sync + ring-mod, ARP 2600 drone, ARP String Ensemble, Moog modular sweep, Prophet-5 brass/pad, Oberheim SEM pad, CS-80 brass/pad, Polymoog Vox Humana, Mellotron strings/flute/choir, Korg MS-20 screamer/bass, Jupiter-4 strings, EMS VCS3 blips, Clavinet, Rhodes, Wurlitzer, Hammond B3, Pro-One, Taurus pedal, SH-5 …
 - **80s Synths (31)** — DX7 e-piano/slap bass/marimba/bell/brass, Juno-60/106 pads and strings, Jupiter-8 brass/strings/sweep/arp pluck, OB-Xa stab, OB-8 brass pad, Prophet-600 pluck, Prophet VS vector pad, PPG glass pad + digital bell, Fairlight orchestra stab + ArcoPad, Synclavier pluck, D-50 pads, Korg M1 organ, Casio CZ bass/bell, SH-101, TB-303, Memorymoog, Emulator II strings …
+
+**Flagship banks (66, v20)** — original patches aiming at the character of modern high-end instruments (no samples, no vendor presets):
+- **Flagship HW (34)** — Prophet-6 / Rev2 / Prophet-10 / Take 5, OB-6 / OB-X8, Moog One / Sub 37 / Matriarch / Voyager, Access Virus (hoover, supersaw, ice pad), Waldorf Blofeld / Quantum / Q / Kyra, Nord Lead, Novation Peak, Korg Kronos / Wavestate / Prologue, Roland Jupiter-Xm / System-8 / Fantom, Yamaha Montage, Elektron Digitone, Pro 2, Buchla Easel, Eurorack drone.
+- **Premium VI (32)** — Omnisphere-, Massive-, Massive X-, Razor-, Monark-, Absynth-, Reaktor-, Zebra-, Hive-, Repro-, Pigments-, Vital-, Phase Plant-, Spire-, Nexus-, Trilian-, Jup-8 V-, CS-80 V-, Falcon-, Arcade- and cinematic-braam-style textures, basses, leads, pads and plucks.
 
 **Hit Sounds (20)** — original patches approximating the signature *synth timbre* of famous chart-topping records
 (e.g. "Jump-style Brass", "Billie Jean-style Bass", "Sweet Dreams-style Pulse Bass", "Take On Me-style Synth Lead",
@@ -190,10 +194,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v19 --list                         list presets
-saviorsynth_v19 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v19 --render all outdir/           render every preset
-saviorsynth_v19 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v20 --list                         list presets
+saviorsynth_v20 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v20 --render all outdir/           render every preset
+saviorsynth_v20 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building
@@ -209,7 +213,7 @@ Cross-compiling for Windows uses mingw-w64 (POSIX threads); FLTK is compiled fro
 | `src/wavetable.rs` | in-house FFT, 16 wavetable generators, mip-mapped band-limited bank |
 | `src/engine.rs` | voices, oscillators/unison/warp, filter, envelopes, LFOs, mod matrix, voice allocation, render loop |
 | `src/fx.rs` | distortion, chorus, delay, reverb, DC blocker |
-| `src/presets.rs`, `src/presets/banks*.rs` | preset DSL + 297 factory presets + defensive file parser |
+| `src/presets.rs`, `src/presets/banks*.rs` | preset DSL + 363 factory presets + defensive file parser |
 | `src/audio.rs`, `src/midi.rs` | cpal output stream, midir input (optional feature `midi`) |
 | `src/ui.rs` | FLTK interface (custom knobs/sliders/views/keyboard) |
 | `src/perform.rs` | one-key chords, scale degrees, progressions, arpeggiator patterns + inversion cycling (real-time safe, unit-tested) |

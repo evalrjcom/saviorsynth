@@ -388,6 +388,7 @@ pub fn factory() -> Vec<Preset> {
     // Style banks (Sylenth1-/Diva-/Serum-style archetypes; original patches)
     banks::add(&mut out);
     banks::vintage::add(&mut out);
+    banks::flagship::add(&mut out);
     banks::hits::add(&mut out);
     banks::playable::add(&mut out);
     banks::beats::add(&mut out);
@@ -472,6 +473,17 @@ mod tests {
             assert_eq!(p.vals.len(), PARAM_COUNT);
             for (i, v) in p.vals.iter().enumerate() { assert!(v.is_finite() && *v >= PARAMS[i].min && *v <= PARAMS[i].max, "{} {}", p.name, PARAMS[i].key); }
         }
+    }
+
+    /// v20: every factory preset has a unique name (the browser and Init lookup go by name) and the flagship bank is present.
+    #[test]
+    fn factory_names_are_unique_and_flagship_bank_present() {
+        let f = factory();
+        let mut seen = std::collections::HashSet::new();
+        for p in &f { assert!(seen.insert(p.name.clone()), "duplicate preset name: {}", p.name); }
+        assert!(f.iter().filter(|p| p.cat == "Flagship HW").count() >= 30);
+        assert!(f.iter().filter(|p| p.cat == "Premium VI").count() >= 30);
+        assert!(f.len() >= 360);
     }
 
     #[test]
