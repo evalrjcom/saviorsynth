@@ -4,6 +4,7 @@
 
 use crate::fx::{flush, tanh_fast, Fx};
 use crate::params::*;
+use crate::oversample::Dec2;
 use crate::drums::Drums;
 use crate::looper::{Cmd as LoopCmd, LState, Looper};
 use crate::perform::Performer;
@@ -181,6 +182,8 @@ struct Voice {
     sub_ph: f32,
     other: [f32; 2],
     flt: [[Svf; 2]; 2], // [channel][stage]
+    lad: [[f32; 4]; 2], // v21: ladder filter stage states [channel][stage]
+    dec: [[Dec2; 3]; 2], // v21: half-band decimators for 2x oversampled warp modes [osc][l,r,mono]
     pink: [f32; 7], brown: f32,
 }
 
@@ -192,6 +195,8 @@ impl Voice {
             lfo_ph: [0.0; 4], lfo_last: [0.0; 4], lfo_cur: [0.0; 4], lfo_next: [0.0; 4],
             t_since: 0.0, rnd: 0.0, rng: seed | 1,
             ph: [[0.0; MAX_UNI]; 2], sub_ph: 0.0, other: [0.0; 2],
+            lad: [[0.0; 4]; 2],
+            dec: std::array::from_fn(|_| std::array::from_fn(|_| Dec2::new(8))),
             flt: [[Svf::default(); 2]; 2], pink: [0.0; 7], brown: 0.0,
         }
     }
@@ -314,7 +319,7 @@ impl Voice {
 
         // filter setup
         let f_on = s[F_ON] >= 0.5;
-        let ftype = (s[F_TYPE] as usize).min(5);
+        let ftype = (s[F_TYPE] as usize).min(7);
         let octs = s[F_KEY] * (self.pitch - 60.0) / 12.0 + s[F_ENV] * 7.0 * e2 + d[MD_CUT] * 7.0;
         let fc = (s[F_CUT] * octs.clamp(-12.0, 12.0).exp2()).clamp(20.0, (0.45 * c.sr).min(20000.0));
         let res = (s[F_RES] + d[MD_RES]).clamp(0.0, 1.0);
@@ -325,7 +330,13 @@ impl Voice {
         let k1 = 1.0 / q;
         let co1 = SvfCoef::new(g, k1);
         let co2 = SvfCoef::new(g, std::f32::consts::SQRT_2);
-        let (fmode, two) = match ftype { 0 => (FMode::Low, false), 1 => (FMode::Low, true), 2 => (FMode::High, false), 3 => (FMode::High, true), 4 => (FMode::Band, false), _ => (FMode::Notch, false) };
+        // v21: zero-delay-feedback ladder (Ladder 24 / Ladder 12): G one-pole gain, k resonance feedback
+        let ladder = ftype >= 6;
+        let lg = g / (1.0 + g); let lb = 1.0 / (1.0 + g);
+        let lk = 4.0 * res * 0.995;
+        let lden = 1.0 / (1.0 + lk * lg * lg * lg * lg);
+        let l12 = ftype == 7;
+        let (fmode, two) = match ftype { 6 | 7 => (FMode::Low, false), 0 => (FMode::Low, false), 1 => (FMode::Low, true), 2 => (FMode::High, false), 3 => (FMode::High, true), 4 => (FMode::Band, false), _ => (FMode::Notch, false) };
         let fmix = s[F_MIX];
         let (ra, rb, rs, rn) = (s[F_RA] >= 0.5, s[F_RB] >= 0.5, s[F_RS] >= 0.5, s[F_RN] >= 0.5);
 
@@ -338,8 +349,8 @@ impl Voice {
         for i in 0..BLOCK {
             let env1 = self.env[0].tick(&c.ecoef[0]);
             // oscillators (A uses B's previous output, B uses A's current)
-            let (al, ar, am) = runs[0].sample(&mut self.ph[0], self.other[1]);
-            let (bl, br, bm) = runs[1].sample(&mut self.ph[1], am);
+            let (al, ar, am) = runs[0].sample_os(&mut self.ph[0], self.other[1], &mut self.dec[0]);
+            let (bl, br, bm) = runs[1].sample_os(&mut self.ph[1], am, &mut self.dec[1]);
             self.other = [am, bm];
             // sub
             let mut sub = 0.0;
@@ -381,8 +392,26 @@ impl Voice {
             if f_on {
                 let (mut xl, mut xr) = (fl, fr);
                 if drive > 0.001 { let inv = 1.0 / pre.sqrt(); xl = tanh_fast(xl * pre) * inv; xr = tanh_fast(xr * pre) * inv; }
-                let mut wl = self.flt[0][0].tick(&co1, xl, fmode);
-                let mut wr = self.flt[1][0].tick(&co1, xr, fmode);
+                let (mut wl, mut wr);
+                if ladder {
+                    let mut o = [0.0f32; 2];
+                    for (ch, x) in [xl, xr].into_iter().enumerate() {
+                        let st = &mut self.lad[ch];
+                        let sg = lb * (lg * lg * lg * st[0] + lg * lg * st[1] + lg * st[2] + st[3]);
+                        let u = tanh_fast((x - lk * sg) * lden);
+                        let mut y = u;
+                        let mut tap = 0.0;
+                        for (i, s) in st.iter_mut().enumerate() {
+                            let v = (y - *s) * lg; y += 0.0; let out = v + *s; *s = flush(out + v); y = out;
+                            if i == 1 { tap = out; }
+                        }
+                        o[ch] = if l12 { tap * 1.4 } else { y };
+                    }
+                    wl = o[0]; wr = o[1];
+                } else {
+                    wl = self.flt[0][0].tick(&co1, xl, fmode);
+                    wr = self.flt[1][0].tick(&co1, xr, fmode);
+                }
                 if two { wl = self.flt[0][1].tick(&co2, wl, fmode); wr = self.flt[1][1].tick(&co2, wr, fmode); }
                 yl = fl + (wl - fl) * fmix; yr = fr + (wr - fr) * fmix;
             }
@@ -407,12 +436,25 @@ impl<'a> OscRun<'a> {
     }
     /// Returns (left, right, mono-for-crossmod).
     #[inline]
-    fn sample(&self, ph: &mut [f32; MAX_UNI], other: f32) -> (f32, f32, f32) {
+    fn sample(&self, ph: &mut [f32; MAX_UNI], other: f32) -> (f32, f32, f32) { self.sample_with(ph, other, 1.0) }
+
+    /// v21: warp modes create harmonics beyond what the band-limited tables hold, so they run at 2x and are decimated.
+    #[inline]
+    fn sample_os(&self, ph: &mut [f32; MAX_UNI], other: f32, dec: &mut [Dec2; 3]) -> (f32, f32, f32) {
+        if !self.on { return (0.0, 0.0, 0.0); }
+        if self.mode == 0 { return self.sample_with(ph, other, 1.0); }
+        let a = self.sample_with(ph, other, 0.5);
+        let b = self.sample_with(ph, other, 0.5);
+        (dec[0].push(a.0, b.0), dec[1].push(a.1, b.1), dec[2].push(a.2, b.2))
+    }
+
+    #[inline]
+    fn sample_with(&self, ph: &mut [f32; MAX_UNI], other: f32, inc_scale: f32) -> (f32, f32, f32) {
         if !self.on { return (0.0, 0.0, 0.0); }
         let (mut l, mut r, mut m) = (0.0, 0.0, 0.0);
         let ff = self.ff;
         for u in 0..self.uni.n {
-            let mut p = ph[u] + self.inc * self.uni.inc_mul[u];
+            let mut p = ph[u] + self.inc * inc_scale * self.uni.inc_mul[u];
             p -= p.floor();
             ph[u] = p;
             let wp = warp_phase(p, self.mode, self.amt, other);

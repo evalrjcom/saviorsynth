@@ -2,6 +2,7 @@
 //! pre-allocated in `Fx::new`; nothing here allocates on the audio thread.
 
 use crate::params::*;
+use crate::oversample::Over4;
 
 #[inline] pub fn tanh_fast(x: f32) -> f32 {
     let x = x.clamp(-3.0, 3.0);
@@ -37,6 +38,8 @@ pub struct Fx {
     // distortion
     d_on: bool, d_type: usize, d_gain: f32, d_drive: f32, d_mix: f32, d_comp: f32,
     dec_cnt: [f32; 2], dec_hold: [f32; 2],
+    // v21: 4x oversampled waveshaping (Soft/Hard/Fold/Tube) and the matching dry-path delay
+    ov: [Over4; 2], dry_dl: [[f32; 32]; 2], dry_pos: usize,
     // chorus
     c_on: bool, c_rate: f32, c_depth: f32, c_delay: f32, c_mix: f32,
     ch_buf: [Vec<f32>; 2], ch_mask: usize, ch_pos: usize, ch_ph: f32,
@@ -64,6 +67,7 @@ impl Fx {
             sr,
             d_on: false, d_type: 0, d_gain: 1.0, d_drive: 0.0, d_mix: 1.0, d_comp: 1.0,
             dec_cnt: [0.0; 2], dec_hold: [0.0; 2],
+            ov: [Over4::new(), Over4::new()], dry_dl: [[0.0; 32]; 2], dry_pos: 0,
             c_on: false, c_rate: 0.6, c_depth: 0.5, c_delay: 12.0, c_mix: 0.4,
             ch_buf: [vec![0.0; ch_n], vec![0.0; ch_n]], ch_mask: ch_n - 1, ch_pos: 0, ch_ph: 0.0,
             dl_on: false, dl_target: 0.3 * sr, dl_cur: 0.3 * sr, dl_fb: 0.3, dl_lp_a: 0.5, dl_mix: 0.3, dl_pp: true,
@@ -98,13 +102,21 @@ impl Fx {
         self.r_mix = s[R_MIX];
     }
 
+    /// Memoryless waveshapers (types 0..=3); these run 4x oversampled so their harmonics do not fold back.
+    #[inline]
+    fn curve(ty: usize, g: f32, x: f32) -> f32 {
+        match ty {
+            0 => tanh_fast(x * g),
+            1 => (x * g).clamp(-1.0, 1.0),
+            2 => { let y = x * g; let t = (y + 1.0).rem_euclid(4.0); if t < 2.0 { t - 1.0 } else { 3.0 - t } }
+            _ => tanh_fast(x * g * 0.8 + 0.3) - tanh_fast(0.3),
+        }
+    }
+
     #[inline]
     fn shape(&mut self, ch: usize, x: f32) -> f32 {
         match self.d_type {
-            0 => tanh_fast(x * self.d_gain),
-            1 => (x * self.d_gain).clamp(-1.0, 1.0),
-            2 => { let y = x * self.d_gain; let t = (y + 1.0).rem_euclid(4.0); if t < 2.0 { t - 1.0 } else { 3.0 - t } }
-            3 => tanh_fast(x * self.d_gain * 0.8 + 0.3) - tanh_fast(0.3),
+            0..=3 => { let (ty, g) = (self.d_type, self.d_gain); self.ov[ch].process(x, &mut |v| Self::curve(ty, g, v)) }
             4 => { let bits = 16.0 - self.d_drive * 14.0; let lv = (2.0f32).powf(bits.max(2.0)) * 0.5; (x * lv).round() / lv }
             _ => {
                 let n = 1.0 + self.d_drive * self.d_drive * 40.0;
@@ -118,7 +130,12 @@ impl Fx {
     #[inline]
     pub fn process(&mut self, mut l: f32, mut r: f32) -> (f32, f32) {
         if self.d_on {
-            let (dl, dr) = (l, r);
+            // the dry path is delayed by the oversampler's latency so the dry/wet blend does not comb-filter
+            let lat = if self.d_type <= 3 { Over4::latency() } else { 0 };
+            let (mut dl, mut dr) = (l, r);
+            self.dry_dl[0][self.dry_pos] = l; self.dry_dl[1][self.dry_pos] = r;
+            if lat > 0 { let i = (self.dry_pos + 32 - lat) & 31; dl = self.dry_dl[0][i]; dr = self.dry_dl[1][i]; }
+            self.dry_pos = (self.dry_pos + 1) & 31;
             let wl = self.shape(0, l) * self.d_comp;
             let wr = self.shape(1, r) * self.d_comp;
             l = dl + (wl - dl) * self.d_mix;

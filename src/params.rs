@@ -62,7 +62,7 @@ pub static WT_NAMES: [&str; 16] = ["Basic Shapes", "Analog Saw>Sq", "Pulse Width
 pub static WARP_NAMES: [&str; 10] = ["Off", "Sync", "Bend +", "Bend -", "PWM", "Mirror", "Quantize", "FM from other", "AM from other", "Ring other"];
 pub static SUB_SHAPES: [&str; 4] = ["Sine", "Triangle", "Square", "Saw"];
 pub static NOISE_TYPES: [&str; 3] = ["White", "Pink", "Brown"];
-pub static FILTER_TYPES: [&str; 6] = ["LP 12", "LP 24", "HP 12", "HP 24", "BP", "Notch"];
+pub static FILTER_TYPES: [&str; 8] = ["LP 12", "LP 24", "HP 12", "HP 24", "BP", "Notch", "Ladder 24", "Ladder 12"];
 pub static LFO_SHAPES: [&str; 7] = ["Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Smooth Rnd", "Sample&Hold"];
 pub static SYNC_NAMES: [&str; 12] = ["Free", "1/1", "1/2", "1/4", "1/8", "1/16", "1/4T", "1/8T", "1/16T", "1/4.", "1/8.", "1/16."];
 pub static VOICE_MODES: [&str; 3] = ["Poly", "Mono", "Legato"];
@@ -358,7 +358,7 @@ pub static PARAMS: [ParamDef; PARAM_COUNT] = [
     ParamDef { key: "NOISE_TYPE", name: "Type", min: 0.0, max: 2.0, def: 0.0, kind: Kind::Enum(&NOISE_TYPES), unit: Unit::None },
     ParamDef { key: "NOISE_LEVEL", name: "Level", min: 0.0, max: 1.0, def: 0.25, kind: Kind::Lin, unit: Unit::Pct },
     ParamDef { key: "F_ON", name: "On", min: 0.0, max: 1.0, def: 1.0, kind: Kind::Bool, unit: Unit::None },
-    ParamDef { key: "F_TYPE", name: "Type", min: 0.0, max: 5.0, def: 1.0, kind: Kind::Enum(&FILTER_TYPES), unit: Unit::None },
+    ParamDef { key: "F_TYPE", name: "Type", min: 0.0, max: 7.0, def: 1.0, kind: Kind::Enum(&FILTER_TYPES), unit: Unit::None },
     ParamDef { key: "F_CUT", name: "Cutoff", min: 20.0, max: 20000.0, def: 20000.0, kind: Kind::Exp, unit: Unit::Hz },
     ParamDef { key: "F_RES", name: "Reso", min: 0.0, max: 1.0, def: 0.1, kind: Kind::Lin, unit: Unit::Pct },
     ParamDef { key: "F_DRIVE", name: "Drive", min: 0.0, max: 1.0, def: 0.0, kind: Kind::Lin, unit: Unit::Pct },

@@ -6,7 +6,7 @@ ENUMS = {
  "WARP_NAMES": ["Off","Sync","Bend +","Bend -","PWM","Mirror","Quantize","FM from other","AM from other","Ring other"],
  "SUB_SHAPES": ["Sine","Triangle","Square","Saw"],
  "NOISE_TYPES": ["White","Pink","Brown"],
- "FILTER_TYPES": ["LP 12","LP 24","HP 12","HP 24","BP","Notch"],
+ "FILTER_TYPES": ["LP 12","LP 24","HP 12","HP 24","BP","Notch","Ladder 24","Ladder 12"],
  "LFO_SHAPES": ["Sine","Triangle","Saw Up","Saw Down","Square","Smooth Rnd","Sample&Hold"],
  "SYNC_NAMES": ["Free","1/1","1/2","1/4","1/8","1/16","1/4T","1/8T","1/16T","1/4.","1/8.","1/16."],
  "VOICE_MODES": ["Poly","Mono","Legato"],
@@ -69,7 +69,7 @@ add("NOISE_ON","On",0,1,0,"Bool")
 add("NOISE_TYPE","Type",0,2,0,en("NOISE_TYPES"))
 add("NOISE_LEVEL","Level",0,1,0.25,"Lin","Pct")
 add("F_ON","On",0,1,1,"Bool")
-add("F_TYPE","Type",0,5,1,en("FILTER_TYPES"))
+add("F_TYPE","Type",0,7,1,en("FILTER_TYPES"))
 add("F_CUT","Cutoff",20,20000,20000,"Exp","Hz")
 add("F_RES","Reso",0,1,0.1,"Lin","Pct")
 add("F_DRIVE","Drive",0,1,0,"Lin","Pct")

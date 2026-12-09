@@ -11,9 +11,11 @@ mod morph;
 mod midi;
 mod midimap;
 mod offline;
+mod oversample;
 mod params;
 mod perform;
 mod presets;
+mod quality;
 mod recorder;
 mod shared;
 mod ui;
@@ -28,6 +30,7 @@ fn usage() {
     println!("{APP_ID} {APP_VERSION} - wavetable synthesizer (Rust + FLTK)\n");
     println!("usage: {APP_ID} [options]\n");
     println!("  (no options)                     start the synthesizer GUI");
+    println!("  --alias-report                   measure oscillator / warp / distortion / filter aliasing (dB, lower = cleaner)");
     println!("  --selftest                       render every preset headlessly and verify (NaN/silence/clipping/CPU)");
     println!("  --render <preset|all> <out>      render preset(s) to WAV (out = file, or directory for 'all')");
     println!("        [--note N] [--seconds S]   MIDI note (default 48) and length (default 4 s)");
@@ -47,6 +50,7 @@ fn main() {
     eprintln!("generating wavetables...");
     let bank = Arc::new(wavetable::WaveBank::generate());
 
+    if flag("--alias-report") { quality::print_report(&bank, 48000.0); return; }
     if flag("--selftest") {
         std::process::exit(if offline::selftest(&bank, &list) { 0 } else { 1 });
     }

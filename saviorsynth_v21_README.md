@@ -1,4 +1,4 @@
-# saviorsynth_v20 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v21 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v20_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v20_linux_x86_64 && ./saviorsynth_v20_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v21_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v21_linux_x86_64 && ./saviorsynth_v21_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -194,10 +194,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v20 --list                         list presets
-saviorsynth_v20 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v20 --render all outdir/           render every preset
-saviorsynth_v20 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v21 --list                         list presets
+saviorsynth_v21 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v21 --render all outdir/           render every preset
+saviorsynth_v21 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building
@@ -228,3 +228,10 @@ atomics and a bounded lock-free queue.
 
 The file/version tag lives in `Cargo.toml` (`name = "saviorsynth_vN"`); the window title, `--help` and preset headers are
 derived from it. `tools/bump_version.sh N` rewrites every reference (including this README's name) and renames companion files.
+
+
+## Sound quality (v21)
+- **Oversampled distortion:** Soft / Hard / Fold / Tube run 4x oversampled through half-band filters (dry path delay-matched), cutting aliasing by ~15-22 dB. Bitcrush / Decimate stay un-oversampled on purpose (the aliasing is the effect).
+- **Oversampled warp:** any oscillator warp mode other than Off renders at 2x and is decimated (about 7-12 dB cleaner).
+- **New filters:** `Ladder 24` and `Ladder 12` - zero-delay-feedback ladder with saturating feedback; resonance self-oscillates near maximum.
+- **Measure it:** `saviorsynth --alias-report` prints a bin-aligned FFT alias-to-signal ratio (dB, lower = cleaner) for saw, each warp mode, each distortion and filter drive at C6 and C7.
