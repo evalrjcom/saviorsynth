@@ -3,7 +3,7 @@
 //! never follow symlinks and are limited in depth and count, and no sample value can reach the DSP unsanitised
 //! (non-finite -> 0, DC removed, peak-normalised by `UserTable`).
 
-use crate::wavetable::{UserTable, TABLE_SIZE};
+use crate::wavetable::{Harm, UserTable, N_HARM, TABLE_SIZE};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -121,8 +121,45 @@ pub fn wavs_in(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// v24: an additive table made in the harmonic editor, stored compactly (per frame: 64 amplitudes then 64 phases, 1 byte each).
 #[derive(Clone, Debug, PartialEq)]
-pub enum Source { File(PathBuf), Folder(PathBuf) }
+pub struct AddSpec { pub a: Vec<u8>, pub b: Vec<u8>, pub morph: bool }
+
+fn pack(h: &Harm) -> Vec<u8> {
+    let mut v = Vec::with_capacity(2 * N_HARM);
+    for k in 0..N_HARM { v.push((h.amp[k].clamp(0.0, 1.0).sqrt() * 255.0).round() as u8); }
+    for k in 0..N_HARM { v.push((h.ph[k].rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * 255.0).round() as u8); }
+    v
+}
+fn unpack(v: &[u8]) -> Harm {
+    let mut h = Harm::default();
+    for k in 0..N_HARM {
+        let a = *v.get(k).unwrap_or(&0) as f32 / 255.0; h.amp[k] = a * a;
+        h.ph[k] = *v.get(N_HARM + k).unwrap_or(&0) as f32 / 255.0 * std::f32::consts::TAU;
+    }
+    h
+}
+impl AddSpec {
+    pub fn new(a: &Harm, b: &Harm, morph: bool) -> AddSpec { AddSpec { a: pack(a), b: pack(b), morph } }
+    pub fn harmonics(&self) -> (Harm, Harm) { (unpack(&self.a), unpack(&self.b)) }
+    fn to_text(&self) -> String {
+        let hex = |v: &[u8]| v.iter().map(|b| format!("{:02x}", b)).collect::<String>();
+        format!("{}:{}:{}", hex(&self.a), hex(&self.b), self.morph as u8)
+    }
+    fn from_text(s: &str) -> Option<AddSpec> {
+        let mut it = s.split(':');
+        let unhex = |t: &str| -> Option<Vec<u8>> {
+            if t.len() != 4 * N_HARM || !t.is_ascii() { return None; }
+            (0..t.len() / 2).map(|i| u8::from_str_radix(&t[2 * i..2 * i + 2], 16).ok()).collect()
+        };
+        let (a, b, m) = (unhex(it.next()?)?, unhex(it.next()?)?, it.next()?.trim());
+        if it.next().is_some() || !(m == "0" || m == "1") { return None; }
+        Some(AddSpec { a, b, morph: m == "1" })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source { File(PathBuf), Folder(PathBuf), Additive(Box<AddSpec>) }
 
 #[derive(Clone, Debug)]
 pub struct Entry { pub label: String, pub src: Source }
@@ -153,7 +190,11 @@ fn scan_dir(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Entry>, budget:
 }
 
 pub fn load(src: &Source) -> Result<UserTable, String> {
-    match src { Source::File(p) => load_file(p), Source::Folder(p) => load_folder(p) }
+    match src {
+        Source::File(p) => load_file(p),
+        Source::Folder(p) => load_folder(p),
+        Source::Additive(s) => { let (a, b) = s.harmonics(); UserTable::from_harmonics("Additive", &a, &b, s.morph).ok_or_else(|| "the harmonic editor is empty".into()) }
+    }
 }
 
 // ---- remembering the slots between sessions: lines of  slot <TAB> F|D <TAB> path
@@ -161,7 +202,8 @@ pub fn slots_to_text(slots: &[Option<Source>]) -> String {
     let mut s = String::from("# saviorsynth user wavetable slots: slot<TAB>F|D<TAB>path\n");
     for (i, e) in slots.iter().enumerate() {
         let Some(src) = e else { continue };
-        let (k, p) = match src { Source::File(p) => ("F", p), Source::Folder(p) => ("D", p) };
+        if let Source::Additive(a) = src { s.push_str(&format!("{}\tS\t{}\n", i, a.to_text())); continue; }
+        let (k, p) = match src { Source::File(p) => ("F", p), Source::Folder(p) => ("D", p), Source::Additive(_) => continue };
         if let Some(p) = p.to_str() { if !p.contains(['\t', '\n', '\r']) { s.push_str(&format!("{}\t{}\t{}\n", i, k, p)); } }
     }
     s
@@ -174,7 +216,7 @@ pub fn slots_from_text(text: &str, n: usize) -> Vec<Option<Source>> {
         let (Some(i), Some(k), Some(p)) = (it.next(), it.next(), it.next()) else { continue };
         let Ok(i) = i.trim().parse::<usize>() else { continue };
         if i >= n || p.is_empty() { continue; }
-        v[i] = match k { "F" => Some(Source::File(PathBuf::from(p))), "D" => Some(Source::Folder(PathBuf::from(p))), _ => None };
+        v[i] = match k { "F" => Some(Source::File(PathBuf::from(p))), "D" => Some(Source::Folder(PathBuf::from(p))), "S" => AddSpec::from_text(p.trim()).map(|a| Source::Additive(Box::new(a))), _ => None };
     }
     v
 }
@@ -297,6 +339,56 @@ mod tests {
                 let fr = frames_of(&w);
                 if round % 150 == 0 { let _ = UserTable::from_frames("f", &fr); }
             }
+        }
+    }
+
+    #[test]
+    fn analyze_recovers_saw_harmonics_and_additive_table_reproduces_them() {
+        use crate::wavetable::{analyze, Harm};
+        let saw: Vec<f32> = (0..2048).map(|i| i as f32 / 2048.0 - 0.5).collect();
+        let h = analyze(&saw);
+        assert!((h.amp[0] - 1.0).abs() < 1e-3);
+        assert!((h.amp[1] - 0.5).abs() < 0.02 && (h.amp[3] - 0.25).abs() < 0.02, "{:?}", &h.amp[..4]);
+        // single harmonic 3 -> exactly 3 cycles per table (count rising zero crossings)
+        let mut one = Harm::default(); one.amp[2] = 1.0;
+        let t = UserTable::from_harmonics("h3", &one, &one, false).unwrap();
+        let sl = t.slice(10, 0);
+        let up = (0..2048).filter(|&i| sl[i] <= 0.0 && sl[(i + 1) % 2048] > 0.0).count();
+        assert_eq!(up, 3);
+        // spectral morph: frame 0 follows A, last frame follows B
+        let (a, b) = (Harm::saw(), Harm::square());
+        let m = UserTable::from_harmonics("m", &a, &b, true).unwrap();
+        let ha = analyze(m.slice(0, 0)); let hb = analyze(m.slice(31, 0));
+        assert!(ha.amp[1] > 0.4, "saw has an even harmonic {}", ha.amp[1]);
+        assert!(hb.amp[1] < 0.02, "square has none {}", hb.amp[1]);
+        let mid = analyze(m.slice(15, 0));
+        assert!(mid.amp[1] > hb.amp[1] && mid.amp[1] < ha.amp[1]);
+        // empty / hostile spectra
+        assert!(UserTable::from_harmonics("e", &Harm::default(), &Harm::default(), true).is_none());
+        let mut bad = Harm::default(); bad.amp[0] = f32::NAN; bad.amp[1] = 1.0; bad.ph[1] = f32::INFINITY;
+        let tb = UserTable::from_harmonics("b", &bad, &bad, true);
+        assert!(tb.map_or(true, |t| (0..10).all(|mip| t.slice(3, mip).iter().all(|x| x.is_finite()))));
+        // lerp takes the short way round the phase circle
+        let (mut p, mut q) = (Harm::default(), Harm::default());
+        p.amp[0] = 1.0; q.amp[0] = 1.0; p.ph[0] = 0.1; q.ph[0] = std::f32::consts::TAU - 0.1;
+        let l = Harm::lerp(&p, &q, 0.5);
+        assert!(l.ph[0].sin().abs() < 1e-3 && l.ph[0].cos() > 0.0, "{}", l.ph[0]);
+    }
+
+    #[test]
+    fn additive_slot_persists_and_malformed_lines_are_rejected() {
+        use crate::wavetable::Harm;
+        let spec = AddSpec::new(&Harm::saw(), &Harm::triangle(), true);
+        let mut v = vec![None; 16];
+        v[3] = Some(Source::Additive(Box::new(spec.clone())));
+        let back = slots_from_text(&slots_to_text(&v), 16);
+        assert_eq!(back[3], Some(Source::Additive(Box::new(spec.clone()))));
+        assert!(load(back[3].as_ref().unwrap()).is_ok());
+        let (a, b) = spec.harmonics();
+        assert!((a.amp[1] - 0.5).abs() < 0.01 && b.amp[0] > 0.98);
+        let good = spec.to_text();
+        for bad in [good.replace(":1", ":7"), good[..good.len() - 12].to_string(), format!("{good}:x"), "zz:zz:1".to_string(), String::new()] {
+            assert!(AddSpec::from_text(&bad).is_none(), "{bad}");
         }
     }
 

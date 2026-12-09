@@ -194,6 +194,7 @@ struct Voice {
     ph: [[f32; MAX_UNI]; 2],
     sub_ph: f32,
     other: [f32; 2],
+    fbs: [[f32; 2]; 2], // v23: last two mono outputs of each oscillator (feedback FM)
     flt: [[Svf; 2]; 2], // [channel][stage]
     lad: [[f32; 4]; 2], // v21: ladder filter stage states [channel][stage]
     dec: [[Dec2; 3]; 2], // v21: half-band decimators for 2x oversampled warp modes [osc][l,r,mono]
@@ -207,7 +208,7 @@ impl Voice {
             env: [Env::new(); 3],
             lfo_ph: [0.0; 4], lfo_last: [0.0; 4], lfo_cur: [0.0; 4], lfo_next: [0.0; 4],
             t_since: 0.0, rnd: 0.0, rng: seed | 1,
-            ph: [[0.0; MAX_UNI]; 2], sub_ph: 0.0, other: [0.0; 2],
+            ph: [[0.0; MAX_UNI]; 2], sub_ph: 0.0, other: [0.0; 2], fbs: [[0.0; 2]; 2],
             lad: [[0.0; 4]; 2],
             dec: std::array::from_fn(|_| std::array::from_fn(|_| Dec2::new(8))),
             flt: [[Svf::default(); 2]; 2], pink: [0.0; 7], brown: 0.0,
@@ -291,7 +292,13 @@ impl Voice {
             let wamt = (s[p.warp] + d[md_warp[o]]).clamp(0.0, 1.0);
             let pos = (s[p.pos] + d[md_pos[o]]).clamp(0.0, 1.0);
             let fp = pos * (N_FRAMES - 1) as f32;
-            let f0 = fp.floor() as usize; let f1 = (f0 + 1).min(N_FRAMES - 1); let ff = fp - f0 as f32;
+            let (f0, f1, ff) = match (s[p.morph] as usize).min(2) {
+                2 => { let n = (fp + 0.5).floor() as usize; (n.min(N_FRAMES - 1), n.min(N_FRAMES - 1), 0.0) } // Stepped: nearest frame
+                m => {
+                    let f0 = fp.floor() as usize; let f1 = (f0 + 1).min(N_FRAMES - 1); let t = fp - f0 as f32;
+                    (f0, f1, if m == 1 { t * t * (3.0 - 2.0 * t) } else { t }) // Smooth: eased cross-fade
+                }
+            };
             let top = base * (det_cents / 1200.0).exp2() * if wmode == 1 { 1.0 + wamt * 7.0 } else { 1.0 };
             let mip = WaveBank::mip_for(top, c.sr);
             let wt = s[p.wt] as usize;
@@ -319,6 +326,7 @@ impl Voice {
                 on: true,
                 t0: c.table(wt, f0, mip), t1: c.table(wt, f1, mip), ff,
                 inc: base * c.inv_sr, uni, mode: wmode, amt: wamt,
+                fmin: (s[p.fmin] * 1.5).clamp(0.0, 1.5), fb: (s[p.fb] * 0.5).clamp(0.0, 0.5),
             };
         }
 
@@ -362,9 +370,10 @@ impl Voice {
         for i in 0..BLOCK {
             let env1 = self.env[0].tick(&c.ecoef[0]);
             // oscillators (A uses B's previous output, B uses A's current)
-            let (al, ar, am) = runs[0].sample_os(&mut self.ph[0], self.other[1], &mut self.dec[0]);
-            let (bl, br, bm) = runs[1].sample_os(&mut self.ph[1], am, &mut self.dec[1]);
+            let (al, ar, am) = runs[0].sample_os(&mut self.ph[0], self.other[1], 0.5 * (self.fbs[0][0] + self.fbs[0][1]), &mut self.dec[0]);
+            let (bl, br, bm) = runs[1].sample_os(&mut self.ph[1], am, 0.5 * (self.fbs[1][0] + self.fbs[1][1]), &mut self.dec[1]);
             self.other = [am, bm];
+            self.fbs[0] = [am, self.fbs[0][0]]; self.fbs[1] = [bm, self.fbs[1][0]];
             // sub
             let mut sub = 0.0;
             if sub_level > 0.0 {
@@ -440,37 +449,40 @@ impl Voice {
 
 struct OscRun<'a> {
     on: bool, t0: &'a [f32], t1: &'a [f32], ff: f32, inc: f32, uni: UniInfo, mode: usize, amt: f32,
+    fmin: f32, fb: f32, // v23: phase-modulation depth from the other oscillator / from itself (cycles)
 }
 static EMPTY: [f32; 1] = [0.0];
 impl<'a> OscRun<'a> {
     fn off() -> OscRun<'a> {
         OscRun { on: false, t0: &EMPTY, t1: &EMPTY, ff: 0.0, inc: 0.0,
-            uni: UniInfo { n: 0, inc_mul: [0.0; MAX_UNI], wl: [0.0; MAX_UNI], wr: [0.0; MAX_UNI], wm: [0.0; MAX_UNI] }, mode: 0, amt: 0.0 }
+            uni: UniInfo { n: 0, inc_mul: [0.0; MAX_UNI], wl: [0.0; MAX_UNI], wr: [0.0; MAX_UNI], wm: [0.0; MAX_UNI] }, mode: 0, amt: 0.0, fmin: 0.0, fb: 0.0 }
     }
     /// Returns (left, right, mono-for-crossmod).
     #[inline]
-    fn sample(&self, ph: &mut [f32; MAX_UNI], other: f32) -> (f32, f32, f32) { self.sample_with(ph, other, 1.0) }
+    fn sample(&self, ph: &mut [f32; MAX_UNI], other: f32, own: f32) -> (f32, f32, f32) { self.sample_with(ph, other, own, 1.0) }
 
     /// v21: warp modes create harmonics beyond what the band-limited tables hold, so they run at 2x and are decimated.
     #[inline]
-    fn sample_os(&self, ph: &mut [f32; MAX_UNI], other: f32, dec: &mut [Dec2; 3]) -> (f32, f32, f32) {
+    fn sample_os(&self, ph: &mut [f32; MAX_UNI], other: f32, own: f32, dec: &mut [Dec2; 3]) -> (f32, f32, f32) {
         if !self.on { return (0.0, 0.0, 0.0); }
-        if self.mode == 0 { return self.sample_with(ph, other, 1.0); }
-        let a = self.sample_with(ph, other, 0.5);
-        let b = self.sample_with(ph, other, 0.5);
+        if self.mode == 0 && self.fmin == 0.0 && self.fb == 0.0 { return self.sample_with(ph, other, own, 1.0); }
+        let a = self.sample_with(ph, other, own, 0.5);
+        let b = self.sample_with(ph, other, own, 0.5);
         (dec[0].push(a.0, b.0), dec[1].push(a.1, b.1), dec[2].push(a.2, b.2))
     }
 
     #[inline]
-    fn sample_with(&self, ph: &mut [f32; MAX_UNI], other: f32, inc_scale: f32) -> (f32, f32, f32) {
+    fn sample_with(&self, ph: &mut [f32; MAX_UNI], other: f32, own: f32, inc_scale: f32) -> (f32, f32, f32) {
         if !self.on { return (0.0, 0.0, 0.0); }
         let (mut l, mut r, mut m) = (0.0, 0.0, 0.0);
         let ff = self.ff;
+        let pm = other * self.fmin + own * self.fb; // phase modulation in cycles
         for u in 0..self.uni.n {
             let mut p = ph[u] + self.inc * inc_scale * self.uni.inc_mul[u];
             p -= p.floor();
             ph[u] = p;
             let wp = warp_phase(p, self.mode, self.amt, other);
+            let wp = if pm != 0.0 { let q = wp + pm; q - q.floor() } else { wp };
             let x = wp * TABLE_SIZE as f32;
             let i = x as usize; let fr = x - i as f32;
             let i0 = i & (TABLE_SIZE - 1); let i1 = (i + 1) & (TABLE_SIZE - 1);

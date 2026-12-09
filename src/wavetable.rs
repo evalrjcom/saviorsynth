@@ -248,6 +248,74 @@ fn normalise_cycle(src: &[f32]) -> Vec<f32> {
     out
 }
 
+/// v24: harmonic (additive) description of one cycle: amplitude and sine-phase of harmonics 1..=N_HARM.
+pub const N_HARM: usize = 64;
+#[derive(Clone, Debug, PartialEq)]
+pub struct Harm { pub amp: [f32; N_HARM], pub ph: [f32; N_HARM] }
+impl Default for Harm { fn default() -> Harm { Harm { amp: [0.0; N_HARM], ph: [0.0; N_HARM] } } }
+
+impl Harm {
+    pub fn saw() -> Harm { let mut h = Harm::default(); for k in 0..N_HARM { h.amp[k] = 1.0 / (k + 1) as f32; } h }
+    pub fn square() -> Harm { let mut h = Harm::default(); for k in (0..N_HARM).step_by(2) { h.amp[k] = 1.0 / (k + 1) as f32; } h }
+    pub fn triangle() -> Harm {
+        let mut h = Harm::default();
+        for k in (0..N_HARM).step_by(2) { h.amp[k] = 1.0 / ((k + 1) * (k + 1)) as f32; if (k / 2) % 2 == 1 { h.ph[k] = std::f32::consts::PI; } }
+        h
+    }
+    /// Phase-interpolated blend (amplitudes linear, phases along the shortest arc) = a true spectral morph.
+    pub fn lerp(a: &Harm, b: &Harm, t: f32) -> Harm {
+        let mut o = Harm::default();
+        for k in 0..N_HARM {
+            o.amp[k] = a.amp[k] + (b.amp[k] - a.amp[k]) * t;
+            o.ph[k] = if a.amp[k] < 1e-4 { b.ph[k] } else if b.amp[k] < 1e-4 { a.ph[k] } else {
+                let tau = std::f32::consts::TAU;
+                let mut d = (b.ph[k] - a.ph[k]) % tau;
+                if d > std::f32::consts::PI { d -= tau } else if d < -std::f32::consts::PI { d += tau }
+                a.ph[k] + d * t
+            };
+        }
+        o
+    }
+}
+
+/// Harmonics 1..=N_HARM of one cycle (any length >= 2), amplitudes scaled so the largest is 1.
+pub fn analyze(cycle: &[f32]) -> Harm {
+    let c = normalise_cycle(cycle);
+    let mut buf: Vec<C> = c.iter().map(|&v| C::new(v as f64, 0.0)).collect();
+    fft(&mut buf, -1.0);
+    let mut h = Harm::default();
+    let mut peak = 0.0f64;
+    for k in 0..N_HARM {
+        let zz = buf[k + 1].scale(2.0 / TABLE_SIZE as f64);
+        let a = (zz.re * zz.re + zz.im * zz.im).sqrt();
+        h.amp[k] = a as f32; h.ph[k] = zz.re.atan2(-zz.im) as f32; // z(a, phi) = (a sin phi, -a cos phi)
+        peak = peak.max(a);
+    }
+    if peak > 1e-9 { for a in h.amp.iter_mut() { *a = (*a as f64 / peak) as f32; } } else { h.amp = [0.0; N_HARM]; }
+    h
+}
+
+fn harm_spectrum(h: &Harm) -> Spec {
+    let mut sp = zero();
+    for k in 0..N_HARM { let a = h.amp[k].clamp(0.0, 1.0) as f64; if a > 0.0 && h.ph[k].is_finite() { sp[k + 1] = z(a, h.ph[k] as f64); } }
+    sp
+}
+
+impl UserTable {
+    /// Additive table: frame i is the spectral morph from `a` (frame 0) to `b` (last frame); `morph == false` keeps `a` throughout.
+    pub fn from_harmonics(name: &str, a: &Harm, b: &Harm, morph: bool) -> Option<UserTable> {
+        if a.amp.iter().chain(b.amp.iter()).all(|&x| !(x > 0.0)) { return None; }
+        let mut data = vec![0.0f32; N_FRAMES * N_MIPS * TABLE_SIZE];
+        for fi in 0..N_FRAMES {
+            let t = fi as f32 / (N_FRAMES - 1) as f32;
+            let h = if morph { Harm::lerp(a, b, t) } else { a.clone() };
+            fill_frame(&mut data, fi, &harm_spectrum(&h));
+        }
+        let name: String = name.chars().filter(|c| !c.is_control()).take(48).collect();
+        Some(UserTable { name, data })
+    }
+}
+
 impl UserTable {
     /// `frames`: one or more single cycles of any length >= 2 (at most a few thousand are sensible). They are spread
     /// evenly over the table's N_FRAMES positions and cross-faded, so one frame gives a static table and many a morph.

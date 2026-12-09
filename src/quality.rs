@@ -75,6 +75,8 @@ pub fn alias_report(bank: &Arc<WaveBank>, sr: f32) -> Vec<(String, f64, f64)> {
     for (name, ty) in [("Dist Soft drive 1.0", 0.0), ("Dist Hard drive 1.0", 1.0), ("Dist Fold drive 1.0", 2.0), ("Dist Tube drive 1.0", 3.0)] {
         sc.push((name.into(), vec![(A_WT, 1.0), (D_ON, 1.0), (D_TYPE, ty), (D_DRIVE, 1.0), (D_MIX, 1.0)]));
     }
+    sc.push(("FM B->A 0.5 (B +1 oct)".into(), vec![(A_WT, 0.0), (B_ON, 1.0), (B_WT, 0.0), (B_OCT, 1.0), (B_LEVEL, 0.0), (A_FMIN, 0.5)]));
+    sc.push(("Feedback FM 1.0".into(), vec![(A_WT, 0.0), (A_FB, 1.0)]));
     sc.push(("Filter drive 1.0 (LP24 open)".into(), vec![(A_WT, 1.0), (F_ON, 1.0), (F_TYPE, 1.0), (F_CUT, 16000.0), (F_RES, 0.3), (F_DRIVE, 1.0)]));
     sc.push(("Filter drive 1.0 (LP24 4 kHz)".into(), vec![(A_WT, 1.0), (F_ON, 1.0), (F_TYPE, 1.0), (F_CUT, 4000.0), (F_RES, 0.3), (F_DRIVE, 1.0)]));
     sc.into_iter().map(|(n, t)| { let a = alias_db(bank, &t, 84, sr); let b = alias_db(bank, &t, 96, sr); (n, a, b) }).collect()
@@ -127,5 +129,53 @@ mod tests {
             (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt()
         };
         assert!(rms(6.0) < rms(7.0), "24 dB ladder should be quieter than 12 dB at a high note");
+    }
+
+    fn patch(tweaks: &[(usize, f32)]) -> Vec<f32> {
+        let mut v = default_patch();
+        v[A_ON] = 1.0; v[A_UNI] = 1.0; v[A_WT] = 1.0; v[F_ON] = 0.0; v[B_ON] = 0.0;
+        for (i, x) in tweaks { v[*i] = *x; }
+        v
+    }
+    fn rms(b: &[f32]) -> f32 { (b.iter().map(|x| x * x).sum::<f32>() / b.len() as f32).sqrt() }
+    fn diff_rms(a: &[f32], b: &[f32]) -> f32 { rms(&a.iter().zip(b).map(|(x, y)| x - y).collect::<Vec<_>>()) }
+
+    #[test]
+    fn morph_modes_step_ease_and_crossfade() {
+        let b = bank();
+        let fr = |i: f32| i / 31.0;
+        let r = |mode: f32, pos: f32| render(&b, &patch(&[(A_MORPH, mode), (A_POS, pos)]), &[57], 0.5, 10.0, 48000.0);
+        // Stepped: 16.2 rounds to frame 16, identical to sitting exactly on frame 16
+        let (s1, s2) = (r(2.0, fr(16.2)), r(2.0, fr(16.0)));
+        assert!(diff_rms(&s1, &s2) < 1e-5, "stepped should snap to the nearest frame");
+        // Crossfade and Smooth differ between frames, agree on frames
+        let (c, e) = (r(0.0, fr(16.25)), r(1.0, fr(16.25)));
+        assert!(diff_rms(&c, &e) > 1e-4 * rms(&c).max(1e-3), "smooth must ease differently from linear");
+        assert!(diff_rms(&r(0.0, fr(16.0)), &r(1.0, fr(16.0))) < 1e-5);
+        assert!(c.iter().chain(e.iter()).all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn fm_matrix_modulates_and_feedback_is_bounded() {
+        let b = bank();
+        let plain = render(&b, &patch(&[(B_ON, 1.0), (B_OCT, 1.0), (B_LEVEL, 0.0)]), &[60], 0.5, 10.0, 48000.0);
+        let fm = render(&b, &patch(&[(B_ON, 1.0), (B_OCT, 1.0), (B_LEVEL, 0.0), (A_FMIN, 0.6)]), &[60], 0.5, 10.0, 48000.0);
+        assert!(diff_rms(&plain, &fm) > 0.1 * rms(&plain), "B should phase-modulate A even at level 0");
+        // and the other direction
+        let fm2 = render(&b, &patch(&[(A_LEVEL, 0.0), (B_ON, 1.0), (B_WT, 1.0), (B_FMIN, 0.6)]), &[60], 0.5, 10.0, 48000.0);
+        assert!(rms(&fm2) > 0.01);
+        for (fmin, fb) in [(1.0, 1.0), (1.0, 0.0), (0.0, 1.0)] {
+            let v = patch(&[(A_UNI, 7.0), (A_FMIN, fmin), (A_FB, fb), (B_ON, 1.0), (B_UNI, 7.0), (B_FMIN, fmin), (B_FB, fb)]);
+            let buf = render(&b, &v, &[36, 60, 84, 96], 1.0, 0.6, 48000.0);
+            let peak = buf.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(buf.iter().all(|x| x.is_finite()) && peak < 6.0, "fmin {fmin} fb {fb} peak {peak}");
+        }
+    }
+
+    #[test]
+    fn fm_stays_reasonably_clean() {
+        let b = bank();
+        let a = alias_db(&b, &[(A_WT, 0.0), (B_ON, 1.0), (B_OCT, 1.0), (B_LEVEL, 0.0), (A_FMIN, 0.5)], 84, 48000.0);
+        assert!(a < -12.0, "FM alias {a} dB");
     }
 }

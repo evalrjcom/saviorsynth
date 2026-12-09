@@ -5,8 +5,8 @@
 use crate::params::*;
 use crate::presets::{self, Preset};
 use crate::shared::{Event as SynthEvent, Shared, SCOPE_LEN};
-use crate::wavetable::{WaveBank, N_TABLES, N_USER};
-use crate::wavimport::{self, Source};
+use crate::wavetable::{self, Harm, WaveBank, N_HARM, N_TABLES, N_USER};
+use crate::wavimport::{self, AddSpec, Source};
 use crate::{audio, midi, APP_ID, APP_VERSION};
 use fltk::{app, browser, button, dialog, draw, draw::LineStyle, enums::*, frame, group, menu, prelude::*, widget, window};
 use std::cell::{Cell, RefCell};
@@ -84,7 +84,7 @@ fn merge_preset(vals: &mut [f32], now: &[f32], cat: &str) -> bool {
 type Refresh = Rc<RefCell<Vec<Box<dyn Fn()>>>>;
 
 #[derive(Clone)]
-struct Ctx { sh: Arc<Shared>, bank: Arc<WaveBank>, refresh: Refresh, slots: Rc<RefCell<Vec<Option<Source>>>> }
+struct Ctx { sh: Arc<Shared>, bank: Arc<WaveBank>, refresh: Refresh, slots: Rc<RefCell<Vec<Option<Source>>>>, labs: Rc<RefCell<Vec<window::Window>>> }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Style { Knob, VSlider, HSlider }
@@ -448,6 +448,135 @@ fn import_dialog(c: &Ctx, osc: usize) {
     { let mut w = win.clone(); b_close.set_callback(move |_| w.hide()); }
     while win.shown() { app::wait(); }
     app::redraw();
+}
+
+struct HarmEd { h: [Harm; 2], cur: usize, morph: bool }
+
+/// v24: additive editor - 64 harmonic bars for two spectra (A / B) that are morphed spectrally across the table.
+fn harmonic_editor(c: &Ctx, osc: usize, x: i32, y: i32) {
+    let st = Rc::new(RefCell::new(HarmEd { h: [Harm::saw(), Harm::square()], cur: 0, morph: true }));
+    panel(x, y, 446, 258, "ADDITIVE / SPECTRAL EDITOR");
+    let (bx, by, bw, bh) = (x + 8, y + 22, 430, 110);
+    let mut bars = widget::Widget::new(bx, by, bw, bh, "");
+    {
+        let st2 = st.clone();
+        bars.draw(move |w| {
+            let (x, y, ww, hh) = (w.x(), w.y(), w.w(), w.h());
+            draw::set_draw_color(col(BG)); draw::draw_rectf(x, y, ww, hh);
+            let s = st2.borrow();
+            let cw = ww as f32 / N_HARM as f32;
+            for (idx, who) in [(1 - s.cur, false), (s.cur, true)] {
+                for k in 0..N_HARM {
+                    let a = s.h[idx].amp[k].clamp(0.0, 1.0);
+                    let bh2 = (a * (hh - 2) as f32) as i32;
+                    let (x0, wd) = (x + (k as f32 * cw) as i32, (cw as i32 - 1).max(1));
+                    if who { draw::set_draw_color(col(ACC)); draw::draw_rectf(x0, y + hh - 1 - bh2, wd, bh2.max(0)); }
+                    else if bh2 > 0 { draw::set_draw_color(col(0x3a5662)); draw::draw_rect(x0, y + hh - 1 - bh2, wd, 1); }
+                }
+            }
+            draw::set_draw_color(col(EDGE)); draw::draw_rect(x, y, ww, hh);
+        });
+        let st = st.clone();
+        bars.handle(move |w, ev| match ev {
+            Event::Push | Event::Drag => {
+                let (mx, my) = (app::event_x() - w.x(), app::event_y() - w.y());
+                let k = ((mx as f32 / w.w() as f32) * N_HARM as f32).floor();
+                if k < 0.0 || k >= N_HARM as f32 { return true; }
+                let a = if app::event_mouse_button() == app::MouseButton::Right { 0.0 } else { (1.0 - my as f32 / (w.h() - 2) as f32).clamp(0.0, 1.0) };
+                { let mut s = st.borrow_mut(); let cur = s.cur; s.h[cur].amp[k as usize] = a; }
+                w.redraw(); true
+            }
+            Event::Released => true,
+            _ => false,
+        });
+    }
+    label(x + 8, by + bh + 2, 430, 12, "Drag to paint harmonics 1-64 (right-drag erases).  Grey outline = the other spectrum.", DIM, 9);
+    let mut tab_a = button::Button::new(x + 8, y + 150, 50, 22, "Edit A");
+    let mut tab_b = button::Button::new(x + 62, y + 150, 50, 22, "Edit B");
+    let mut mt = button::Button::new(x + 120, y + 150, 120, 22, "Morph A>B: on");
+    for b in [&mut tab_a, &mut tab_b] { style_button(b); }
+    style_button(&mut mt);
+    let tabs = Rc::new(RefCell::new((tab_a.clone(), tab_b.clone())));
+    let paint_tabs = { let (tabs, st) = (tabs.clone(), st.clone()); move || { let (mut a, mut b) = tabs.borrow().clone(); let cur = st.borrow().cur; a.set_label_color(col(if cur == 0 { ACC } else { TXT })); b.set_label_color(col(if cur == 1 { ACC } else { TXT })); a.redraw(); b.redraw(); } };
+    paint_tabs();
+    { let (st, bars, p) = (st.clone(), bars.clone(), paint_tabs.clone()); tab_a.set_callback(move |_| { st.borrow_mut().cur = 0; p(); bars.clone().redraw(); }); }
+    { let (st, bars, p) = (st.clone(), bars.clone(), paint_tabs.clone()); tab_b.set_callback(move |_| { st.borrow_mut().cur = 1; p(); bars.clone().redraw(); }); }
+    { let st = st.clone(); mt.set_callback(move |b| { let m = !st.borrow().morph; st.borrow_mut().morph = m; b.set_label(if m { "Morph A>B: on" } else { "Morph A>B: off" }); b.redraw(); }); }
+    // presets act on the spectrum being edited
+    let mut x0 = x + 8;
+    let names = ["Saw", "Square", "Tri", "Odd", "Even", "Random", "Clear", "Grab"];
+    for (i, nm) in names.iter().enumerate() {
+        let mut b = button::Button::new(x0, y + 178, 50, 22, *nm);
+        style_button(&mut b); x0 += 54;
+        if *nm == "Grab" { b.set_tooltip("Analyse the harmonics of this oscillator's current table frame into the spectrum being edited"); }
+        let (st, bars, c2) = (st.clone(), bars.clone(), c.clone());
+        b.set_callback(move |_| {
+            {
+                let mut s = st.borrow_mut(); let cur = s.cur;
+                match i {
+                    0 => s.h[cur] = Harm::saw(), 1 => s.h[cur] = Harm::square(), 2 => s.h[cur] = Harm::triangle(),
+                    3 => for k in (1..N_HARM).step_by(2) { s.h[cur].amp[k] = 0.0; },
+                    4 => for k in (0..N_HARM).step_by(2) { s.h[cur].amp[k] = 0.0; },
+                    5 => { let mut r = (app::event_x() as u32).wrapping_mul(2654435761) ^ 0x9E3779B9 ^ (cur as u32); // cheap per-click seed
+                        for k in 0..N_HARM { r ^= r << 13; r ^= r >> 17; r ^= r << 5; s.h[cur].amp[k] = (r % 1000) as f32 / 1000.0 / (1.0 + k as f32 * 0.25); s.h[cur].ph[k] = 0.0; } }
+                    6 => s.h[cur] = Harm::default(),
+                    _ => {
+                        let p = &OSC[osc];
+                        let wt = c2.sh.params.get(p.wt) as usize;
+                        let fr = ((c2.sh.params.get(p.pos) * (wavetable::N_FRAMES - 1) as f32).round() as usize).min(wavetable::N_FRAMES - 1);
+                        let cyc: Option<Vec<f32>> = if wt >= N_TABLES { c2.sh.user_table(wt - N_TABLES).map(|t| t.slice(fr, 0).to_vec()) } else { Some(c2.bank.slice(wt, fr, 0).to_vec()) };
+                        if let Some(cy) = cyc { s.h[cur] = wavetable::analyze(&cy); }
+                    }
+                }
+            }
+            bars.clone().redraw();
+        });
+    }
+    label(x + 8, y + 208, 60, 22, "Build into", DIM, 11);
+    let mut slot = menu::Choice::new(x + 72, y + 206, 100, 22, "");
+    style_choice(&mut slot);
+    for i in 1..=N_USER { slot.add_choice(&format!("User {i}")); }
+    let cur = c.sh.params.get(OSC[osc].wt) as usize;
+    slot.set_value(if cur >= N_TABLES { (cur - N_TABLES) as i32 } else { (N_USER - 1 - osc) as i32 });
+    let mut build = button::Button::new(x + 180, y + 206, 120, 22, "Build table");
+    style_button(&mut build);
+    { let (st, c2, slot) = (st.clone(), c.clone(), slot.clone());
+      build.set_callback(move |_| {
+        let s = st.borrow();
+        let spec = AddSpec::new(&s.h[0], &s.h[1], s.morph);
+        load_user_table(&c2, &Source::Additive(Box::new(spec)), slot.value().max(0) as usize, osc);
+      }); }
+    label(x + 8, y + 232, 430, 22, "Spectral morph: amplitude and phase blend per harmonic over 32 frames.", DIM, 9);
+}
+
+/// v23: one lab window per oscillator (hidden until its "Lab" button is pressed).
+fn lab_window(c: &Ctx, osc: usize) -> window::Window {
+    let p = &OSC[osc];
+    let name = if osc == 0 { "A" } else { "B" };
+    let other = if osc == 0 { "B" } else { "A" };
+    let mut w = window::Window::new(120 + 40 * osc as i32, 60 + 30 * osc as i32, 470, 560, "");
+    w.set_label(&format!("Oscillator {name} lab"));
+    w.set_color(col(BG));
+    label(12, 6, 300, 16, &format!("OSC {name} LAB"), ACC, 12);
+    wt_view(c, 12, 26, 446, 84, osc);
+    choice(c, 12, 118, 190, 22, p.wt);
+    let mut imp = button::Button::new(208, 118, 100, 22, "Import…");
+    style_button(&mut imp);
+    { let c2 = c.clone(); imp.set_callback(move |_| import_dialog(&c2, osc)); }
+    label(318, 118, 50, 22, "Morph", DIM, 11);
+    choice(c, 362, 118, 96, 22, p.morph);
+    panel(12, 150, 446, 98, "TABLE + PHASE-MOD MATRIX");
+    ctl(c, 20, 170, 62, 72, p.pos, "Position", Style::Knob);
+    ctl(c, 88, 170, 62, 72, p.warp, "Warp", Style::Knob);
+    ctl(c, 190, 170, 80, 72, p.fmin, &format!("FM {other}>{name}"), Style::Knob);
+    ctl(c, 276, 170, 80, 72, p.fb, &format!("Feedback {name}"), Style::Knob);
+    label(366, 172, 90, 60, &format!("FM In: oscillator {other} phase-modulates {name}, even at Level 0.\nFeedback: {name} modulates itself."), DIM, 9)
+        .set_align(Align::Inside | Align::Left | Align::Top | Align::Wrap);
+    label(12, 252, 446, 34, "Morph: Crossfade blends neighbouring frames linearly, Smooth eases the blend, Stepped jumps frame to frame. FM and feedback run 2x oversampled.", DIM, 10)
+        .set_align(Align::Inside | Align::Left | Align::Top | Align::Wrap);
+    harmonic_editor(c, osc, 12, 290);
+    w.end();
+    w
 }
 
 // ------------------------------------------------------------------ views
@@ -1026,7 +1155,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     let recovery = Rc::new(RefCell::new({ let mut r = audio::Recovery::new(); if !audio_ok { r.failed(0.0); } r }));
     let t0 = std::time::Instant::now();
     let refresh: Refresh = Rc::new(RefCell::new(Vec::new()));
-    let c = Ctx { sh: sh.clone(), bank: bank.clone(), refresh: refresh.clone(), slots: Rc::new(RefCell::new(vec![None; N_USER])) };
+    let c = Ctx { sh: sh.clone(), bank: bank.clone(), refresh: refresh.clone(), slots: Rc::new(RefCell::new(vec![None; N_USER])), labs: Rc::new(RefCell::new(Vec::new())) };
     restore_user_tables(&c); // v22
     let hist = Rc::new(RefCell::new(crate::history::History::new(&sh.params.snapshot()))); // v11
     let pressed: Pressed = Rc::new(RefCell::new([0u8; 128]));
@@ -1125,10 +1254,10 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         wt_view(&c, x + 8, r1 + 22, 284, 52, o);
         choice(&c, x + 8, r1 + 78, 112, 20, p.wt);
         {
-            let mut ib = button::Button::new(x + 123, r1 + 78, 35, 20, "Imp…");
-            style_button(&mut ib); ib.set_tooltip("Import your own .wav files / a folder of single-cycle waves as a wavetable (User slots)");
-            let c2 = c.clone();
-            ib.set_callback(move |_| import_dialog(&c2, o));
+            let mut ib = button::Button::new(x + 123, r1 + 78, 35, 20, "Lab");
+            style_button(&mut ib); ib.set_tooltip("Oscillator lab: frame morph mode, FM / feedback matrix, wavetable import");
+            let labs = c.labs.clone();
+            ib.set_callback(move |_| { let w = labs.borrow().get(o).cloned(); if let Some(mut w) = w { w.show(); w.show(); } });
         }
         choice(&c, x + 162, r1 + 78, 130, 20, p.wmode);
         let k = |i: i32| x + 6 + i * 41;
@@ -1480,6 +1609,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     let mut kb = keyboard(sh.clone(), pressed.clone(), 76, r5, 76);
     let octave = Rc::new(Cell::new(48i32));
     win.end();
+    for o in 0..2 { let lw = lab_window(&c, o); c.labs.borrow_mut().push(lw); } // v23: hidden oscillator lab windows
 
     // page switching
     {

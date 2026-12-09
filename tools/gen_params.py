@@ -4,6 +4,7 @@ import os, sys
 ENUMS = {
  "WT_NAMES": ["Basic Shapes","Analog Saw>Sq","Pulse Width","Harmonic Sweep","Formant Vowels","FM Bell","Organ","Hollow Glass","Choir","Spectral Comb","Metal FM","Noise Rough","E-Piano","Bowed Strings","Sync Sweep","Bass Growl"]+["User %d"%i for i in range(1,17)],
  "WARP_NAMES": ["Off","Sync","Bend +","Bend -","PWM","Mirror","Quantize","FM from other","AM from other","Ring other"],
+ "MORPH_MODES": ["Crossfade","Smooth","Stepped"],
  "SUB_SHAPES": ["Sine","Triangle","Square","Saw"],
  "NOISE_TYPES": ["White","Pink","Brown"],
  "FILTER_TYPES": ["LP 12","LP 24","HP 12","HP 24","BP","Notch","Ladder 24","Ladder 12"],
@@ -61,6 +62,9 @@ for X,on in (("A",1),("B",0)):
     add(X+"_LEVEL","Level",0,1,0.75,"Lin","Pct")
     add(X+"_PAN","Pan",-1,1,0,"Lin","Signed")
     add(X+"_SPREAD","Spread",0,1,0.6,"Lin","Pct")
+    add(X+"_MORPH","Morph",0,2,0,en("MORPH_MODES"))      # v23: how the table position blends neighbouring frames
+    add(X+"_FMIN","FM In",0,1,0,"Lin","Pct")             # v23: phase-modulation depth from the other oscillator (A<-B, B<-A)
+    add(X+"_FB","Feedback",0,1,0,"Lin","Pct")            # v23: self phase-modulation (feedback FM)
 add("SUB_ON","On",0,1,0,"Bool")
 add("SUB_SHAPE","Shape",0,3,0,en("SUB_SHAPES"))
 add("SUB_OCT","Octave",-3,0,-1,"Int","Oct")
@@ -247,10 +251,10 @@ for p in P:
     w('    ParamDef { key: "%s", name: "%s", min: %s, max: %s, def: %s, kind: %s, unit: Unit::%s },\n' % (p[0], p[1], f(p[2]), f(p[3]), f(p[4]),
       p[5] if p[5].startswith("Kind::") else "Kind::"+p[5], p[6]))
 w("];\n\n")
-w("pub struct OscP { pub on: usize, pub wt: usize, pub pos: usize, pub wmode: usize, pub warp: usize, pub oct: usize, pub semi: usize, pub fine: usize, pub uni: usize, pub det: usize, pub blend: usize, pub phase: usize, pub rand: usize, pub level: usize, pub pan: usize, pub spread: usize }\n")
+w("pub struct OscP { pub on: usize, pub wt: usize, pub pos: usize, pub wmode: usize, pub warp: usize, pub oct: usize, pub semi: usize, pub fine: usize, pub uni: usize, pub det: usize, pub blend: usize, pub phase: usize, pub rand: usize, pub level: usize, pub pan: usize, pub spread: usize, pub morph: usize, pub fmin: usize, pub fb: usize }\n")
 w("pub const OSC: [OscP; 2] = [\n")
 for X in "AB":
-    fs = ["on","wt","pos","wmode","warp","oct","semi","fine","uni","det","blend","phase","rand","level","pan","spread"]
+    fs = ["on","wt","pos","wmode","warp","oct","semi","fine","uni","det","blend","phase","rand","level","pan","spread","morph","fmin","fb"]
     w("    OscP { %s },\n" % ", ".join("%s: %s_%s" % (a, X, a.upper()) for a in fs))
 w("];\n")
 w("pub struct EnvP { pub a: usize, pub h: usize, pub d: usize, pub s: usize, pub r: usize }\n")

@@ -1,4 +1,4 @@
-# saviorsynth_v22 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v24 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v22_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v22_linux_x86_64 && ./saviorsynth_v22_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v24_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v24_linux_x86_64 && ./saviorsynth_v24_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -194,10 +194,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v22 --list                         list presets
-saviorsynth_v22 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v22 --render all outdir/           render every preset
-saviorsynth_v22 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v24 --list                         list presets
+saviorsynth_v24 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v24 --render all outdir/           render every preset
+saviorsynth_v24 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building
@@ -245,3 +245,11 @@ saviorsynth ships **no** audio files. Instead, each oscillator has an **Imp…**
 - Slots are remembered between sessions (`user_tables.txt` in the config folder, paths only - the audio is re-read at start-up; missing files are skipped).
 - Formats: PCM 8/16/24/32-bit and float 32/64, any channel count (mixed to mono). Tables are DC-free, peak-normalised and band-limited with the same mip chain as the factory tables, so imported waves do not alias.
 - Safety: files over 64 MB are refused, chunk sizes are bounds-checked, symlinks are not followed, scans are limited in depth and count, and NaN/Inf samples become silence. Presets that use a User slot store only the slot number, so they sound right only if that slot holds the same table.
+
+
+## Oscillator Lab (v23 + v24)
+Every oscillator has a **Lab** button (next to its wavetable menu) that opens a window with:
+- **Morph mode** (`Crossfade`, `Smooth`, `Stepped`): how the *WT Position* blends neighbouring frames. Smooth eases the blend; Stepped jumps frame to frame like a classic wavetable synth. Both oscillators have their own mode.
+- **Phase-mod (FM) matrix:** `FM In` makes the other oscillator phase-modulate this one (A<-B on oscillator A, B<-A on oscillator B); `Feedback` lets an oscillator modulate itself. The modulator is the other oscillator's output *before* its level knob, so you can set its Level to 0 and use it only as a modulator. Existing warp modes (FM/AM/Ring from other) are unchanged. FM and feedback run 2x oversampled.
+- **Additive / spectral editor:** 64 harmonic bars for two spectra (A and B). Drag to paint, right-drag to erase. Buttons: Saw, Square, Tri, Odd, Even, Random, Clear, and **Grab**, which analyses the current frame of the oscillator's table (factory or imported) into the spectrum being edited, keeping its phases. **Build table** renders a 32-frame table: with *Morph A>B* on, amplitudes and phases are interpolated per harmonic from A to B (a true spectral morph); off keeps A throughout. The result goes into the chosen **User** slot, is selected on the oscillator, and is remembered between sessions like imported tables.
+- **Import…** opens the wavetable importer (see v22).
