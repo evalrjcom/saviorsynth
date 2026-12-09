@@ -1,10 +1,10 @@
-# saviorsynth_v24 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v25 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
 (WASAPI/Win32 on Windows, ALSA/X11 on Linux). Not a VST/AU plugin — it opens its own window and audio device.
 
-> Independent project. The 363 factory presets are
+> Independent project. The 372 factory presets are
 > original patches that recreate the *sound archetypes* popular wavetable synths are known for (supersaw,
 > reese, wobble, 303 acid, pluck, e-piano, riser, …).
 
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v24_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v24_linux_x86_64 && ./saviorsynth_v24_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v25_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v25_linux_x86_64 && ./saviorsynth_v25_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -38,7 +38,7 @@ Double-click any knob to reset it · drag = change · **Shift+drag** = fine · m
 * **FX chain**: distortion (soft, hard, fold, tube, bitcrush, decimate) → stereo chorus → ping-pong delay (free or synced)
   → reverb → DC blocker → soft limiter.
 
-## Presets (363)
+## Presets (372)
 
 Init (3) · Bass (10: Reese, Wobble, Sub, Acid 303, FM Growl, Pluck, Rubber, Dubstep Growl, 808 Sub Boom, Wide Detuned) ·
 Lead (10: Supersaw, Sync, Screamer, Square, Hoover, Portamento, Trance, EDM Brass, Chiptune, Vocal) ·
@@ -194,10 +194,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v24 --list                         list presets
-saviorsynth_v24 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v24 --render all outdir/           render every preset
-saviorsynth_v24 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v25 --list                         list presets
+saviorsynth_v25 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v25 --render all outdir/           render every preset
+saviorsynth_v25 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building
@@ -213,7 +213,7 @@ Cross-compiling for Windows uses mingw-w64 (POSIX threads); FLTK is compiled fro
 | `src/wavetable.rs` | in-house FFT, 16 wavetable generators, mip-mapped band-limited bank |
 | `src/engine.rs` | voices, oscillators/unison/warp, filter, envelopes, LFOs, mod matrix, voice allocation, render loop |
 | `src/fx.rs` | distortion, chorus, delay, reverb, DC blocker |
-| `src/presets.rs`, `src/presets/banks*.rs` | preset DSL + 363 factory presets + defensive file parser |
+| `src/presets.rs`, `src/presets/banks*.rs` | preset DSL + 372 factory presets + defensive file parser |
 | `src/audio.rs`, `src/midi.rs` | cpal output stream, midir input (optional feature `midi`) |
 | `src/ui.rs` | FLTK interface (custom knobs/sliders/views/keyboard) |
 | `src/perform.rs` | one-key chords, scale degrees, progressions, arpeggiator patterns + inversion cycling (real-time safe, unit-tested) |
@@ -253,3 +253,7 @@ Every oscillator has a **Lab** button (next to its wavetable menu) that opens a 
 - **Phase-mod (FM) matrix:** `FM In` makes the other oscillator phase-modulate this one (A<-B on oscillator A, B<-A on oscillator B); `Feedback` lets an oscillator modulate itself. The modulator is the other oscillator's output *before* its level knob, so you can set its Level to 0 and use it only as a modulator. Existing warp modes (FM/AM/Ring from other) are unchanged. FM and feedback run 2x oversampled.
 - **Additive / spectral editor:** 64 harmonic bars for two spectra (A and B). Drag to paint, right-drag to erase. Buttons: Saw, Square, Tri, Odd, Even, Random, Clear, and **Grab**, which analyses the current frame of the oscillator's table (factory or imported) into the spectrum being edited, keeping its phases. **Build table** renders a 32-frame table: with *Morph A>B* on, amplitudes and phases are interpolated per harmonic from A to B (a true spectral morph); off keeps A throughout. The result goes into the chosen **User** slot, is selected on the oscillator, and is remembered between sessions like imported tables.
 - **Import…** opens the wavetable importer (see v22).
+
+
+## Texture oscillator (v25)
+A third, noise-based sound source: press **Tex** in the SUB/NOISE panel. Types: **Pitched Noise** (noise resonating at the played note; Color = resonance), **Dust** (random clicks; Density = rate, Color = darker), **Tuned Crackle** (dust ringing at the note) and **Stepped Random** (pitch-locked random steps; Density = step rate, Color = smoothing). It is mixed into the Noise route, so the Filter panel's *Noise* switch decides whether it is filtered. It costs far less CPU than a third wavetable oscillator (no unison, no table lookups). Nine showcase presets in the new **Lab** bank (FM matrix, feedback, stepped / smooth morph, textures) bring the factory total to 372.

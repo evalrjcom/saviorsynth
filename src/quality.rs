@@ -178,4 +178,45 @@ mod tests {
         let a = alias_db(&b, &[(A_WT, 0.0), (B_ON, 1.0), (B_OCT, 1.0), (B_LEVEL, 0.0), (A_FMIN, 0.5)], 84, 48000.0);
         assert!(a < -12.0, "FM alias {a} dB");
     }
+
+    fn tex_patch(ty: f32, color: f32, dens: f32) -> Vec<f32> {
+        let mut v = default_patch();
+        v[A_ON] = 0.0; v[B_ON] = 0.0; v[F_ON] = 0.0; v[NOISE_ON] = 0.0;
+        v[TEX_ON] = 1.0; v[TEX_TYPE] = ty; v[TEX_LEVEL] = 1.0; v[TEX_COLOR] = color; v[TEX_DENS] = dens; v[F_RN] = 0.0;
+        v
+    }
+    fn tone(buf: &[f32], hz: f64, sr: f64) -> f64 {
+        let w = 2.0 * PI * hz / sr;
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, f) in buf.chunks(2).enumerate().skip(4800) { re += f[0] as f64 * (w * i as f64).cos(); im += f[0] as f64 * (w * i as f64).sin(); }
+        (re * re + im * im).sqrt()
+    }
+
+    #[test]
+    fn texture_types_are_audible_bounded_and_deterministically_finite() {
+        let b = bank();
+        for ty in 0..4 {
+            for (color, dens) in [(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)] {
+                let buf = render(&b, &tex_patch(ty as f32, color, dens), &[48, 72, 96], 1.0, 0.7, 48000.0);
+                let peak = buf.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+                assert!(buf.iter().all(|x| x.is_finite()) && peak < 6.0, "type {ty} color {color} dens {dens} peak {peak}");
+                assert!(rms(&buf[9600..40000]) > 1e-4, "type {ty} color {color} dens {dens} is silent");
+            }
+        }
+        // switched off: contributes nothing
+        let mut off = tex_patch(0.0, 0.5, 0.5); off[TEX_ON] = 0.0;
+        assert!(rms(&render(&b, &off, &[60], 0.5, 0.5, 48000.0)) < 1e-6);
+    }
+
+    #[test]
+    fn pitched_noise_and_tuned_crackle_follow_the_note() {
+        let b = bank();
+        for ty in [0.0f32, 2.0] {
+            let lo = render(&b, &tex_patch(ty, 0.9, 1.0), &[60], 1.5, 5.0, 48000.0);
+            let hi = render(&b, &tex_patch(ty, 0.9, 1.0), &[72], 1.5, 5.0, 48000.0);
+            let (f60, f72) = (261.6256, 523.2511);
+            assert!(tone(&lo, f60, 48000.0) > 2.0 * tone(&lo, f72, 48000.0), "type {ty}: C4 should peak near 262 Hz");
+            assert!(tone(&hi, f72, 48000.0) > 2.0 * tone(&hi, f60, 48000.0), "type {ty}: C5 should peak near 523 Hz");
+        }
+    }
 }

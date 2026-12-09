@@ -550,6 +550,21 @@ fn harmonic_editor(c: &Ctx, osc: usize, x: i32, y: i32) {
 }
 
 /// v23: one lab window per oscillator (hidden until its "Lab" button is pressed).
+fn texture_window(c: &Ctx) -> window::Window {
+    let mut w = window::Window::new(260, 200, 380, 250, "");
+    w.set_label("Texture oscillator"); w.set_color(col(BG));
+    label(12, 8, 300, 16, "TEXTURE OSCILLATOR", ACC, 12);
+    toggle(c, 300, 8, 60, 18, TEX_ON, "ON");
+    choice(c, 12, 32, 200, 22, TEX_TYPE);
+    ctl(c, 20, 68, 90, 80, TEX_LEVEL, "Level", Style::Knob);
+    ctl(c, 120, 68, 90, 80, TEX_COLOR, "Color", Style::Knob);
+    ctl(c, 220, 68, 90, 80, TEX_DENS, "Density", Style::Knob);
+    label(12, 156, 356, 84, "A third, noise-based source. Pitched Noise: noise resonating at the note (Color = resonance). Dust: random clicks (Density = rate, Color = darker). Tuned Crackle: dust ringing at the note. Stepped Random: pitch-locked random steps (Density = step rate, Color = smoothing). It is mixed into the Noise route, so the Filter panel's Noise switch decides whether it is filtered.", DIM, 10)
+        .set_align(Align::Inside | Align::Left | Align::Top | Align::Wrap);
+    w.end();
+    w
+}
+
 fn lab_window(c: &Ctx, osc: usize) -> window::Window {
     let p = &OSC[osc];
     let name = if osc == 0 { "A" } else { "B" };
@@ -1288,6 +1303,12 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         toggle(&c, x + 92, r1 + 113, 40, 14, NOISE_ON, "ON");
         choice(&c, x + 8, r1 + 134, 124, 20, NOISE_TYPE);
         ctl(&c, x + 36, r1 + 162, 68, 60, NOISE_LEVEL, "Level", Style::Knob);
+        {
+            let mut tb = button::Button::new(x + 104, r1 + 200, 30, 20, "Tex");
+            style_button(&mut tb); tb.set_tooltip("Texture oscillator: pitched noise, dust, tuned crackle, stepped random (uses the Noise route switch)");
+            let labs = c.labs.clone();
+            tb.set_callback(move |_| { let w = labs.borrow().get(2).cloned(); if let Some(mut w) = w { w.show(); } });
+        }
     }
     // filter
     {
@@ -1609,7 +1630,8 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     let mut kb = keyboard(sh.clone(), pressed.clone(), 76, r5, 76);
     let octave = Rc::new(Cell::new(48i32));
     win.end();
-    for o in 0..2 { let lw = lab_window(&c, o); c.labs.borrow_mut().push(lw); } // v23: hidden oscillator lab windows
+    for o in 0..2 { let lw = lab_window(&c, o); c.labs.borrow_mut().push(lw); }
+    { let tw = texture_window(&c); c.labs.borrow_mut().push(tw); } // v25: index 2 // v23: hidden oscillator lab windows
 
     // page switching
     {

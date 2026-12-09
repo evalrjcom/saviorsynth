@@ -194,6 +194,7 @@ struct Voice {
     ph: [[f32; MAX_UNI]; 2],
     sub_ph: f32,
     other: [f32; 2],
+    txf: Svf, tx_lp: f32, tx_hold: f32, tx_ph: f32, // v25: texture oscillator state
     fbs: [[f32; 2]; 2], // v23: last two mono outputs of each oscillator (feedback FM)
     flt: [[Svf; 2]; 2], // [channel][stage]
     lad: [[f32; 4]; 2], // v21: ladder filter stage states [channel][stage]
@@ -208,7 +209,7 @@ impl Voice {
             env: [Env::new(); 3],
             lfo_ph: [0.0; 4], lfo_last: [0.0; 4], lfo_cur: [0.0; 4], lfo_next: [0.0; 4],
             t_since: 0.0, rnd: 0.0, rng: seed | 1,
-            ph: [[0.0; MAX_UNI]; 2], sub_ph: 0.0, other: [0.0; 2], fbs: [[0.0; 2]; 2],
+            ph: [[0.0; MAX_UNI]; 2], sub_ph: 0.0, other: [0.0; 2], fbs: [[0.0; 2]; 2], txf: Svf::default(), tx_lp: 0.0, tx_hold: 0.0, tx_ph: 0.0,
             lad: [[0.0; 4]; 2],
             dec: std::array::from_fn(|_| std::array::from_fn(|_| Dec2::new(8))),
             flt: [[Svf::default(); 2]; 2], pink: [0.0; 7], brown: 0.0,
@@ -337,6 +338,19 @@ impl Voice {
         let sub_shape = s[SUB_SHAPE] as usize;
         let noise_level = if s[NOISE_ON] >= 0.5 { (s[NOISE_LEVEL] + d[MD_NOISE]).clamp(0.0, 1.0) } else { 0.0 };
         let noise_type = s[NOISE_TYPE] as usize;
+        // v25 texture oscillator setup
+        let tex_level = if s[TEX_ON] >= 0.5 { s[TEX_LEVEL].clamp(0.0, 1.0) } else { 0.0 };
+        let tex_type = (s[TEX_TYPE] as usize).min(3);
+        let tex_color = s[TEX_COLOR].clamp(0.0, 1.0); let tex_dens = s[TEX_DENS].clamp(0.0, 1.0);
+        let tex_hz = note_to_hz(self.pitch + c.bend).clamp(20.0, 0.45 * c.sr);
+        let tex_q = if tex_type == 2 { 20.0 + tex_color * 100.0 } else { 2.0 + tex_color * tex_color * 80.0 };
+        let tex_co = SvfCoef::new((PI * tex_hz * c.inv_sr).tan(), 1.0 / tex_q);
+        let tex_comp = 1.0 + 0.45 * tex_q.sqrt(); // ping gain (crackle)
+        let tex_norm = (c.sr * tex_q / (PI * tex_hz)).sqrt().clamp(1.0, 60.0) * 0.5; // keeps narrow-band noise at a steady level whatever the Q / pitch
+        let tex_rate = (5.0 + tex_dens * tex_dens * 8000.0) * c.inv_sr; // dust events per sample
+        let tex_rate_c = (15.0 + tex_dens * tex_dens * 2500.0) * c.inv_sr; // crackle pings per sample
+        let tex_a = 1.0 - tex_color * 0.95; // one-pole smoothing (high Color = darker)
+        let tex_step = tex_hz * (1.0 + (tex_dens * 7.0).floor()) * c.inv_sr;
 
         // filter setup
         let f_on = s[F_ON] >= 0.5;
@@ -403,6 +417,28 @@ impl Voice {
                     }
                     _ => { self.brown = (self.brown + w * 0.02) / 1.02; self.brown * 3.5 }
                 };
+            }
+            // v25 texture oscillator: mixed into the Noise route
+            if tex_level > 0.0 {
+                let t = match tex_type {
+                    0 => { let w = rnd_bipolar(&mut self.rng); self.txf.tick(&tex_co, w, FMode::Band) * tex_norm }
+                    1 => {
+                        let x = if rnd_unit(&mut self.rng) < tex_rate { rnd_bipolar(&mut self.rng) * 2.0 } else { 0.0 };
+                        self.tx_lp += tex_a * (x - self.tx_lp); self.tx_lp = flush(self.tx_lp);
+                        self.tx_lp * (1.0 + 6.0 * tex_color)
+                    }
+                    2 => {
+                        let x = if rnd_unit(&mut self.rng) < tex_rate_c { rnd_bipolar(&mut self.rng) * 3.0 } else { 0.0 };
+                        self.txf.tick(&tex_co, x, FMode::Band) * tex_comp * 0.6
+                    }
+                    _ => {
+                        self.tx_ph += tex_step;
+                        if self.tx_ph >= 1.0 { self.tx_ph -= self.tx_ph.floor(); self.tx_hold = rnd_bipolar(&mut self.rng); }
+                        self.tx_lp += (0.15 + 0.85 * tex_a) * (self.tx_hold - self.tx_lp); self.tx_lp = flush(self.tx_lp);
+                        self.tx_lp
+                    }
+                };
+                nz += tex_level * 0.6 * t.clamp(-4.0, 4.0);
             }
             // routing
             let mut fl = 0.0; let mut fr = 0.0; let mut dl = 0.0; let mut dr = 0.0;

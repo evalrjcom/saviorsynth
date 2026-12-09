@@ -370,6 +370,43 @@ pub fn factory() -> Vec<Preset> {
          .filt("LP 24", 300.0, 0.2).n("F_ENV", 0.6).env(2, 0.001, 0.8, 0.0, 0.5).env(1, 0.001, 2.5, 0.0, 1.0)
          .m(1, "Env 2", "A Pitch", 0.35).dist("Soft", 0.2, 0.5).reverb(0.8, 0.4);
     });
+    // ------------------------------------------------------------ v24/v25 showcase: FM matrix, morph modes, texture oscillator
+    p!("Lab", "FM Matrix Bell", |b| {
+        b.osc('A', "Basic Shapes", 0.0, 1.0, 0.0, 0.7).osc('B', "Basic Shapes", 0.0, 1.0, 0.0, 0.0).on("B_ON", true).n("B_OCT", 1.0).n("B_SEMI", 7.0)
+         .n("A_FMIN", 0.45).env(1, 0.002, 1.0, 0.25, 1.6).env(2, 0.002, 0.5, 0.0, 0.8).lfo(1, "Sine", 0.3, "Free").m(2, "Env 2", "A Warp", 0.0).chorus(0.2).reverb(0.5, 0.25);
+    });
+    p!("Lab", "Feedback Saw Lead", |b| {
+        b.osc('A', "Analog Saw>Sq", 0.0, 3.0, 0.2, 0.7).n("A_FB", 0.55).filt("LP 24", 5200.0, 0.2).env(1, 0.005, 1.0, 0.8, 0.25).mono(0.05, true).delay("1/8", 0.3, 0.2).reverb(0.35, 0.12);
+    });
+    p!("Lab", "Dual FM Growl", |b| {
+        b.osc('A', "Basic Shapes", 0.0, 1.0, 0.0, 0.7).osc('B', "Basic Shapes", 0.0, 1.0, 0.0, 0.5).n("B_OCT", -1.0).n("A_FMIN", 0.5).n("B_FMIN", 0.25).n("B_FB", 0.3)
+         .filt("LP 24", 1800.0, 0.3).env(1, 0.003, 1.0, 0.9, 0.2).lfo(1, "Triangle", 0.6, "Free").m(1, "LFO 1", "Cutoff", 0.4).dist("Soft", 0.4, 0.8);
+    });
+    p!("Lab", "Stepped Table Scan", |b| {
+        b.osc('A', "Harmonic Sweep", 0.0, 3.0, 0.15, 0.7).e("A_MORPH", "Stepped").filt("LP 24", 9000.0, 0.1).env(1, 0.01, 1.0, 1.0, 0.4)
+         .lfo(1, "Triangle", 0.35, "Free").m(1, "LFO 1", "A Position", 0.9).n("A_POS", 0.5).chorus(0.25).reverb(0.4, 0.18);
+    });
+    p!("Lab", "Smooth Morph Pad", |b| {
+        b.osc('A', "Choir", 0.0, 5.0, 0.3, 0.6).e("A_MORPH", "Smooth").filt("LP 12", 6000.0, 0.1).env(1, 0.8, 1.0, 1.0, 1.6)
+         .lfo(1, "Sine", 0.12, "Free").m(1, "LFO 1", "A Position", 0.8).n("A_POS", 0.5).chorus(0.4).reverb(0.7, 0.35);
+    });
+    p!("Lab", "Wind Texture", |b| {
+        b.osc('A', "Basic Shapes", 0.0, 1.0, 0.0, 0.0).on("TEX_ON", true).e("TEX_TYPE", "Pitched Noise").n("TEX_LEVEL", 0.8).n("TEX_COLOR", 0.85)
+         .filt("LP 12", 7000.0, 0.1).env(1, 0.9, 1.0, 1.0, 1.8).lfo(1, "Smooth Rnd", 0.4, "Free").m(1, "LFO 1", "Cutoff", 0.3).reverb(0.8, 0.4);
+    });
+    p!("Lab", "Vinyl Dust Keys", |b| {
+        b.osc('A', "E-Piano", 0.0, 1.0, 0.0, 0.7).on("TEX_ON", true).e("TEX_TYPE", "Dust").n("TEX_LEVEL", 0.35).n("TEX_COLOR", 0.3).n("TEX_DENS", 0.3)
+         .filt("LP 12", 6500.0, 0.1).env(1, 0.004, 1.0, 0.5, 0.5).chorus(0.3).reverb(0.4, 0.2);
+    });
+    p!("Lab", "Tuned Rain", |b| {
+        b.osc('A', "Hollow Glass", 0.0, 1.0, 0.0, 0.3).on("TEX_ON", true).e("TEX_TYPE", "Tuned Crackle").n("TEX_LEVEL", 0.7).n("TEX_COLOR", 0.6).n("TEX_DENS", 0.7)
+         .env(1, 0.02, 1.0, 1.0, 1.2).delay("1/8.", 0.4, 0.3).reverb(0.7, 0.35);
+    });
+    p!("Lab", "Stepped Random Arp Bed", |b| {
+        b.osc('A', "Basic Shapes", 0.0, 1.0, 0.0, 0.0).on("TEX_ON", true).e("TEX_TYPE", "Stepped Random").n("TEX_LEVEL", 0.7).n("TEX_COLOR", 0.35).n("TEX_DENS", 0.2)
+         .filt("LP 24", 3200.0, 0.25).env(1, 0.004, 0.4, 0.0, 0.3).delay("1/8", 0.35, 0.25).reverb(0.35, 0.15);
+    });
+
     p!("FX", "Sci-Fi Sweep", |b| {
         b.osc('A', "Metal FM", 0.2, 3.0, 0.4, 0.6).filt("BP", 500.0, 0.6).env(1, 0.5, 1.0, 1.0, 1.5).env(2, 2.5, 1.0, 1.0, 1.0)
          .n("F_ENV", 0.9).lfo(1, "Smooth Rnd", 3.0, "Free").m(1, "LFO 1", "A Position", 0.5).delay("1/8T", 0.5, 0.3).reverb(0.7, 0.35);

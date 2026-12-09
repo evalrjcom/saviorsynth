@@ -5,6 +5,7 @@ ENUMS = {
  "WT_NAMES": ["Basic Shapes","Analog Saw>Sq","Pulse Width","Harmonic Sweep","Formant Vowels","FM Bell","Organ","Hollow Glass","Choir","Spectral Comb","Metal FM","Noise Rough","E-Piano","Bowed Strings","Sync Sweep","Bass Growl"]+["User %d"%i for i in range(1,17)],
  "WARP_NAMES": ["Off","Sync","Bend +","Bend -","PWM","Mirror","Quantize","FM from other","AM from other","Ring other"],
  "MORPH_MODES": ["Crossfade","Smooth","Stepped"],
+ "TEX_TYPES": ["Pitched Noise","Dust","Tuned Crackle","Stepped Random"],
  "SUB_SHAPES": ["Sine","Triangle","Square","Saw"],
  "NOISE_TYPES": ["White","Pink","Brown"],
  "FILTER_TYPES": ["LP 12","LP 24","HP 12","HP 24","BP","Notch","Ladder 24","Ladder 12"],
@@ -72,6 +73,12 @@ add("SUB_LEVEL","Level",0,1,0.5,"Lin","Pct")
 add("NOISE_ON","On",0,1,0,"Bool")
 add("NOISE_TYPE","Type",0,2,0,en("NOISE_TYPES"))
 add("NOISE_LEVEL","Level",0,1,0.25,"Lin","Pct")
+# v25: texture oscillator (a third, noise-based source; follows the Noise route switch)
+add("TEX_ON","On",0,1,0,"Bool")
+add("TEX_TYPE","Type",0,3,0,en("TEX_TYPES"))
+add("TEX_LEVEL","Level",0,1,0.4,"Lin","Pct")
+add("TEX_COLOR","Color",0,1,0.5,"Lin","Pct")
+add("TEX_DENS","Density",0,1,0.5,"Lin","Pct")
 add("F_ON","On",0,1,1,"Bool")
 add("F_TYPE","Type",0,7,1,en("FILTER_TYPES"))
 add("F_CUT","Cutoff",20,20000,20000,"Exp","Hz")
