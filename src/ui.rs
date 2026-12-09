@@ -124,6 +124,16 @@ fn style_choice(ch: &mut menu::Choice) {
     ch.clear_visible_focus();
 }
 
+/// v17: tell the user what a finished take produced (only when something is worth saying).
+fn report_take(path: &std::path::Path, o: &crate::recorder::Outcome) {
+    if o.error.is_some() || o.dropped > 0 {
+        let mut m = format!("Saved {} ({:.1} MB).", path.display(), o.bytes as f64 / 1e6);
+        if let Some(e) = &o.error { m.push_str(&format!("\nStopped early: {e}.")); }
+        if o.dropped > 0 { m.push_str(&format!("\n{} samples were dropped (disk too slow) - the take has gaps.", o.dropped)); }
+        dialog::alert_default(&m);
+    }
+}
+
 fn style_button(b: &mut button::Button) {
     b.set_color(col(PANEL2));
     b.set_selection_color(col(ACC));
@@ -1047,9 +1057,30 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let m = meter_view(sh.clone(), x + 154, r1 + 150, 56, 58);
         (scope, m)
     };
-    let mut voices_lbl = label(1020, r1 + 212, 100, 16, "Voices: 0", DIM, 10);
-    let mut b_panic = button::Button::new(1130, r1 + 210, 80, 20, "Panic");
+    let mut voices_lbl = label(1020, r1 + 212, 66, 16, "Voices: 0", DIM, 10);
+    let mut b_rec = button::Button::new(1090, r1 + 210, 66, 20, "REC WAV");
+    style_button(&mut b_rec);
+    b_rec.set_tooltip("Record the master output to a 16-bit stereo WAV in your Music folder (click again to stop)");
+    let mut b_panic = button::Button::new(1160, r1 + 210, 54, 20, "Panic");
     style_button(&mut b_panic);
+    // v17: WAV recorder state (recorder + start time), polled by the UI timer
+    let rec_slot: Rc<RefCell<Option<(crate::recorder::Recorder, std::time::Instant)>>> = Rc::new(RefCell::new(None));
+    {
+        let (sh, rs) = (sh.clone(), rec_slot.clone());
+        b_rec.set_callback(move |b| {
+            let taken = rs.borrow_mut().take();
+            if let Some((r, _)) = taken {
+                let path = r.path.clone(); let o = r.stop(&sh);
+                b.set_label("REC WAV"); b.set_label_color(col(TXT)); b.redraw();
+                report_take(&path, &o);
+            } else {
+                match crate::recorder::Recorder::start(&sh, &crate::recorder::default_dir()) {
+                    Ok(r) => { *rs.borrow_mut() = Some((r, std::time::Instant::now())); b.set_label_color(col(0xe05050)); b.set_label("0:00"); b.redraw(); }
+                    Err(e) => dialog::alert_default(&format!("Could not start recording:\n{e}")),
+                }
+            }
+        });
+    }
 
     // ---------------------------------------------------- row 2: envelopes + LFOs
     let r2 = 290;
@@ -1404,6 +1435,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let (mut gridw, mut loopw) = (grid_w.clone(), loop_w.clone());
         let last = Rc::new(Cell::new(u32::MAX));
         let pat_t = pat_slot.clone();
+        let (rec_t, mut b_rec_t) = (rec_slot.clone(), b_rec.clone());
         let mut last_bpm = (u32::MAX, false);
         let mut chord_w = chord_lbl.clone();
         let last_chord = Rc::new(RefCell::new(String::new()));
@@ -1459,6 +1491,21 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
             {
                 let cur = (sh.params.get(BPM).to_bits(), sh.params.bpm_locked());
                 if cur != last_bpm { last_bpm = cur; app::redraw(); }
+            }
+            // v17: recorder - show elapsed time, and if the writer stopped on its own (size cap / disk error) finish the take
+            {
+                let mut finished = None;
+                if let Some((r, t0)) = rec_t.borrow().as_ref() {
+                    if r.active() { let e = t0.elapsed().as_secs(); b_rec_t.set_label(&format!("{}:{:02}", e / 60, e % 60)); b_rec_t.redraw(); }
+                    else { finished = Some(()); }
+                }
+                if finished.is_some() {
+                    if let Some((r, _)) = rec_t.borrow_mut().take() {
+                        let path = r.path.clone(); let o = r.stop(&sh);
+                        b_rec_t.set_label("REC WAV"); b_rec_t.set_label_color(col(TXT)); b_rec_t.redraw();
+                        report_take(&path, &o);
+                    }
+                }
             }
             // v16: pattern chooser always names what the grid holds (loaded pattern, clear, or custom after edits)
             if let Some(pc) = pat_t.borrow_mut().as_mut() {

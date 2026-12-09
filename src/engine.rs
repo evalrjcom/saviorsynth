@@ -721,6 +721,7 @@ impl Engine {
         if self.drums.bar_fired || self.snap[DR_RUN] < 0.5 { self.looper.on_bar(); }
         self.looper.background();
         let lvol = self.snap[LP_VOL];
+        let rec = self.shared.rec_on.load(Ordering::Acquire);
         for i in 0..BLOCK {
             let (l, r) = self.fx.process(bl[i], br[i]);
             let (l, r) = ((l + dl[i]) * mg, (r + dr[i]) * mg);
@@ -730,6 +731,7 @@ impl Engine {
             let (ll, lr) = self.looper.process(l, r, lvol);
             let l = soft_clip(l + ll); let r = soft_clip(r + lr);
             self.stage_l[i] = l; self.stage_r[i] = r;
+            if rec { if self.shared.rec_q.push(l).is_err() || self.shared.rec_q.push(r).is_err() { self.shared.rec_drop.fetch_add(1, Ordering::Relaxed); } } // v17: WAV recorder tap (lock-free)
             self.pk_l = (self.pk_l * 0.9998).max(l.abs());
             self.pk_r = (self.pk_r * 0.9998).max(r.abs());
             self.scope_ctr += 1;

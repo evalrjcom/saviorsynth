@@ -218,11 +218,14 @@ mod tests {
         let a = default_patch();
         let b: Vec<f32> = PARAMS.iter().map(|p| p.clamp((p.min + p.max) * 0.5 + (p.max - p.min) * 0.25)).collect();
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // writer hammers load() until the reader has collected plenty of consistent snapshots (or a 10 s deadline passes),
+        // so the check cannot pass vacuously when the two threads are scheduled unevenly
         let w = { let (sh, a, b, stop) = (shared.clone(), a.clone(), b.clone(), stop.clone());
-            std::thread::spawn(move || { for k in 0..3000 { sh.params.load(if k % 2 == 0 { &b } else { &a }); } stop.store(true, Ordering::Relaxed); }) };
+            std::thread::spawn(move || { let mut k = 0usize; while !stop.load(Ordering::Relaxed) { sh.params.load(if k % 2 == 0 { &b } else { &a }); k += 1; } }) };
         let mut out = vec![0.0f32; PARAM_COUNT];
         let (mut reads, mut mixed) = (0, 0);
-        while !stop.load(Ordering::Relaxed) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while reads < 2000 && std::time::Instant::now() < deadline {
             if shared.params.read_consistent(&mut out) {
                 reads += 1;
                 let is_a = (0..PARAM_COUNT).all(|i| out[i] == a[i]);
@@ -230,8 +233,9 @@ mod tests {
                 if !is_a && !is_b { mixed += 1; }
             }
         }
+        stop.store(true, Ordering::Relaxed);
         w.join().unwrap();
-        assert!(reads > 0);
+        assert!(reads >= 100, "reader starved: only {reads} consistent snapshots");
         assert_eq!(mixed, 0, "torn preset observed");
     }
 
@@ -320,6 +324,30 @@ mod tests {
         let base = run(false);
         assert!(base >= 3, "latched chord must still sound, voices = {base}");
         assert_eq!(run(true), base, "lead notes must neither cut the latched chord nor stick");
+    }
+
+    /// v17: the recorder tap captures exactly what the engine outputs (interleaved L/R), and counts overflow instead of blocking.
+    #[test]
+    fn recorder_tap_matches_engine_output() {
+        let bank = Arc::new(WaveBank::generate());
+        let shared = Shared::new();
+        shared.params.load(&default_patch());
+        let mut eng = Engine::new(48000.0, shared.clone(), bank);
+        shared.note_on(60, 100);
+        let mut warm = vec![0.0f32; 2 * 480]; eng.fill(&mut warm);
+        shared.rec_on.store(true, Ordering::Release);
+        let mut buf = vec![0.0f32; 2 * 1600]; // multiple of BLOCK (16) frames
+        eng.fill(&mut buf);
+        shared.rec_on.store(false, Ordering::Release);
+        let mut got = Vec::new(); while let Some(x) = shared.rec_q.pop() { got.push(x); }
+        assert_eq!(got.len(), buf.len());
+        assert!(got.iter().zip(&buf).all(|(a, b)| (a - b).abs() < 1e-6), "recorded samples differ from the output");
+        assert!(got.iter().any(|x| x.abs() > 1e-4), "silent take");
+        // overflow: nobody drains the queue -> dropped is counted, the audio thread never blocks
+        shared.rec_on.store(true, Ordering::Release);
+        let mut big = vec![0.0f32; 2 * 4800];
+        for _ in 0..80 { eng.fill(&mut big); }
+        assert!(shared.rec_drop.load(Ordering::Relaxed) > 0);
     }
 
     /// v15: a morph between two real presets renders cleanly; the ends are identical to the source presets.

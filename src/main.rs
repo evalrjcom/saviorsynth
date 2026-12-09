@@ -14,6 +14,7 @@ mod offline;
 mod params;
 mod perform;
 mod presets;
+mod recorder;
 mod shared;
 mod ui;
 mod wavetable;

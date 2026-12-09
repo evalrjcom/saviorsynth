@@ -44,6 +44,10 @@ pub struct Shared {
     pub midi_pc: AtomicU32,     // program change waiting for the UI (preset index), or u32::MAX
     pub ui_dirty: AtomicU32,    // MIDI moved parameters: the UI must redraw its widgets
     pub map_dirty: AtomicU32,   // the CC map changed: the UI saves it
+    // ---- v17 WAV recorder: audio thread pushes interleaved L/R, the writer thread drains
+    pub rec_q: ArrayQueue<f32>,
+    pub rec_on: std::sync::atomic::AtomicBool,
+    pub rec_drop: AtomicU32,    // samples lost to a full queue during the take
 }
 
 /// CCs that keep their fixed meaning (bank select, mod wheel, sustain, channel-mode messages).
@@ -75,6 +79,9 @@ impl Shared {
             midi_pc: AtomicU32::new(u32::MAX),
             ui_dirty: AtomicU32::new(0),
             map_dirty: AtomicU32::new(0),
+            rec_q: ArrayQueue::new(1 << 19),
+            rec_on: std::sync::atomic::AtomicBool::new(false),
+            rec_drop: AtomicU32::new(0),
         })
     }
     /// Never blocks. AUDIT: if the queue is full (flood) the loss is now *recorded*, so the engine can release

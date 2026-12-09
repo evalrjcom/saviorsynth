@@ -1,4 +1,4 @@
-# saviorsynth_v16 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v17 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v16_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v16_linux_x86_64 && ./saviorsynth_v16_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v17_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v17_linux_x86_64 && ./saviorsynth_v17_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -124,6 +124,13 @@ slider (in the Chords and Arpeggiator panels and on the Drums page) or with **Ta
 It applies to arp notes, chord strums (one key -> chord notes arrive spread out) and drum hits. Delayed notes are cancelled
 cleanly on key release, so humanizing never causes hanging notes.
 
+### Recording to WAV (v17)
+**REC WAV** (Output panel) records the final master output — including drums, looper and effects — to a 16-bit stereo WAV
+named `saviorsynth_rec_<time>.wav` in your Music folder (home folder if there is none). The button shows elapsed time; click
+again to stop. Files are never overwritten, the header is always finalized (even if you close the window mid-take), a take
+stops cleanly at about 1.5 GB or on a disk error, and if the disk is too slow to keep up you are told how many samples were
+dropped. Recording stops if the audio device's sample rate changes mid-take.
+
 ### Split keyboard (v16)
 Turn on **Split** (Chords panel, right of the step-length controls). Keys **below** the split point drive the chord /
 progression / arpeggiator stage — switch **Latch** on and the chord keeps playing after you let go — while keys **at and
@@ -170,10 +177,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v16 --list                         list presets
-saviorsynth_v16 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v16 --render all outdir/           render every preset
-saviorsynth_v16 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v17 --list                         list presets
+saviorsynth_v17 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v17 --render all outdir/           render every preset
+saviorsynth_v17 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building
