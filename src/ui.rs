@@ -26,6 +26,68 @@ const ACC2: u32 = 0xf0a030;
 const TRACK: u32 = 0x363e4e;
 fn col(h: u32) -> Color { Color::from_hex(h) }
 
+// v27: what the pointer is over (parameter index + widget kind) and a transient message; the status bar reads both.
+const K_KNOB: u8 = 0;
+const K_TOGGLE: u8 = 1;
+const K_CHOICE: u8 = 2;
+thread_local! {
+    static HOVER: Cell<Option<(usize, u8)>> = const { Cell::new(None) };
+    static NOTE: RefCell<String> = const { RefCell::new(String::new()) };
+}
+fn help_window() {
+    let mut w = window::Window::new(0, 0, 560, 420, "saviorsynth - shortcuts");
+    w.set_color(col(BG));
+    w.make_modal(true);
+    let rows: &[(&str, &str)] = &[
+        ("Play", "A W S E D F T G Y H U J K O L P ;   = notes      Z / X = octave down / up"),
+        ("Presets", "PgUp / PgDn = previous / next      / or Ctrl+F = find by name or category"),
+        ("Pages", "F2 = Synth      F3 = Drums + looper      F4 = Layer + split keyboard"),
+        ("Knobs", "drag = change      Shift+drag = fine      mouse wheel = step"),
+        ("", "double-click = reset to default      middle-click = type an exact value"),
+        ("MIDI", "right-click a control = MIDI learn      Ctrl+right-click = clear its mapping"),
+        ("Edit", "Ctrl+Z = undo      Ctrl+Y or Ctrl+Shift+Z = redo"),
+        ("Safety", "Esc = panic (all notes off)      Panic button does the same"),
+        ("Status bar", "hover any control to see its full name, value and the gestures that work on it"),
+        ("Help", "F1 = this window"),
+    ];
+    let mut y = 18;
+    let mut t = label(20, y, 520, 22, "KEYBOARD AND MOUSE SHORTCUTS", ACC, 14); t.set_label_font(Font::HelveticaBold);
+    y += 36;
+    for (a, b) in rows {
+        let mut l = label(20, y, 90, 20, a, ACC2, 11); l.set_label_font(Font::HelveticaBold);
+        label(112, y, 440, 20, b, TXT, 11);
+        y += 30;
+    }
+    let mut ok = button::Button::new(230, 376, 100, 28, "Close");
+    style_button(&mut ok);
+    { let mut ww = w.clone(); ok.set_callback(move |_| ww.hide()); }
+    w.end(); w.show();
+    while w.shown() { app::wait(); }
+}
+
+fn hover_set(p: Option<(usize, u8)>) { HOVER.with(|h| h.set(p)); }
+fn hover_is(p: usize) -> bool { HOVER.with(|h| h.get().map(|x| x.0) == Some(p)) }
+fn note_set(t: &str) { NOTE.with(|n| *n.borrow_mut() = t.to_string()); }
+fn status_key() -> (Option<(usize, u8)>, String) { (HOVER.with(|h| h.get()), NOTE.with(|n| n.borrow().clone())) }
+
+/// Parse a typed number (accepts a comma as decimal separator and a trailing %).
+fn parse_num(t: &str) -> Option<f32> {
+    let t = t.trim().trim_end_matches('%').trim().replace(',', ".");
+    t.parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+/// v27: middle-click a control to type an exact value (percent of the range; whole numbers for stepped controls).
+fn type_value(sh: &Shared, p: usize) {
+    let def = &PARAMS[p];
+    let cur = sh.params.get(p);
+    let r = match def.kind {
+        Kind::Enum(_) | Kind::Bool => return,
+        Kind::Int => dialog::input_default(&format!("{}  ({} to {})", def.name, def.min, def.max), &format!("{}", cur.round())).and_then(|t| parse_num(&t)),
+        _ => dialog::input_default(&format!("{}  - position in percent (0 - 100)", def.name), &format!("{:.1}", def.to_norm(cur) * 100.0)).and_then(|t| parse_num(&t).map(|v| def.from_norm((v / 100.0).clamp(0.0, 1.0)))),
+    };
+    if let Some(v) = r { sh.params.set(p, def.clamp(v)); }
+}
+
 /// Parameters that belong to the *session*, not the patch: tempo, humanize, drum machine, looper.
 /// They are kept when you browse presets (except "Beats" demos and files you load yourself).
 fn is_global(i: usize) -> bool { let k = PARAMS[i].key; k == "BPM" || k == "TRANSPOSE" || k == "KEY_ROOT" || k == "KEY_SCALE" || k.starts_with("DR_") || k.starts_with("LP_") || k.starts_with("HUM_") }
@@ -154,6 +216,7 @@ fn choice(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize) -> menu::Choice {
     ch.set_callback(move |cc| sh.params.set(p, cc.value().max(0) as f32));
     let (sh2, ch2) = (c.sh.clone(), ch.clone());
     c.refresh.borrow_mut().push(Box::new(move || { let mut k = ch2.clone(); k.set_value(sh2.params.get(p) as i32); }));
+    ch.handle(move |_, ev| { match ev { Event::Enter => hover_set(Some((p, K_CHOICE))), Event::Leave => hover_set(None), _ => {} } false });
     ch
 }
 
@@ -186,7 +249,8 @@ fn toggle(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize, text: &str) -> widg
     let shd = c.sh.clone();
     wd.draw(move |w| {
         let on = sh.params.get(p) >= 0.5;
-        draw::set_draw_color(col(if on { ACC } else { PANEL2 }));
+        let hot = hover_is(p);
+        draw::set_draw_color(col(match (on, hot) { (true, true) => 0x6fe2f2, (true, false) => ACC, (false, true) => 0x343c4d, _ => PANEL2 }));
         draw::draw_rounded_rectf(w.x(), w.y(), w.w(), w.h(), 4);
         draw::set_font(Font::HelveticaBold, 10);
         draw::set_draw_color(col(if on { BG } else { DIM }));
@@ -197,6 +261,8 @@ fn toggle(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize, text: &str) -> widg
     wd.handle(move |w, ev| match ev {
         Event::Push if learn_click(&sh, p) => true,
         Event::Push => { let v = if sh.params.get(p) >= 0.5 { 0.0 } else { 1.0 }; sh.params.set(p, v); w.redraw(); true }
+        Event::Enter => { hover_set(Some((p, K_TOGGLE))); w.redraw(); true }
+        Event::Leave => { hover_set(None); w.redraw(); true }
         _ => false,
     });
     wd
@@ -225,7 +291,7 @@ fn ctl(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize, text: &str, style: Sty
                 let (cx, cy) = (x + ww / 2, y + (hh - lab_h) / 2);
                 draw::draw_circle_fill(cx - r + 3, cy - r + 3, d - 6, col(PANEL2));
                 draw::set_line_style(LineStyle::Solid | LineStyle::CapRound, 3);
-                draw::set_draw_color(col(TRACK));
+                draw::set_draw_color(col(if hv1.get() && !active { 0x4a5468 } else { TRACK }));
                 draw::draw_arc(cx - r, cy - r, d, d, -45.0, 225.0);
                 let ang = 225.0 - 270.0 * n as f64;
                 let bipolar = def.min < 0.0 && def.max > 0.0 && def.kind == Kind::Lin;
@@ -284,6 +350,7 @@ fn ctl(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize, text: &str, style: Sty
         let span = (def.max - def.min).max(1.0);
         match ev {
             Event::Push if learn_click(&sh, p) => true,
+            Event::Push if app::event_button() == 2 => { type_value(&sh, p); w.redraw(); true }
             Event::Push => {
                 if app::event_button() != 1 { return false; }
                 if app::event_clicks() { sh.params.set(p, def.def); w.redraw(); return true; }
@@ -318,8 +385,8 @@ fn ctl(c: &Ctx, x: i32, y: i32, w: i32, h: i32, p: usize, text: &str, style: Sty
                 }
                 w.redraw(); true
             }
-            Event::Enter => { hover.set(true); w.redraw(); true }
-            Event::Leave => { hover.set(false); w.redraw(); true }
+            Event::Enter => { hover.set(true); hover_set(Some((p, K_KNOB))); w.redraw(); true }
+            Event::Leave => { hover.set(false); hover_set(None); w.redraw(); true }
             _ => false,
         }
     });
@@ -880,6 +947,7 @@ struct Browser {
     cat: usize, // 0 = All
     filtered: Vec<usize>,
     cur: usize,
+    query: String, // v27: preset name / category filter (empty = none)
     layer_cb: Rc<RefCell<Option<Box<dyn FnMut(&str)>>>>, // v18: tells the LAYER page which patch layer B now holds
     cat_choice: menu::Choice,
     preset_choice: menu::Choice,
@@ -896,7 +964,11 @@ impl Browser {
         self.cat_choice.set_value(self.cat as i32);
     }
     fn rebuild_list(&mut self) {
-        self.filtered = (0..self.presets.len()).filter(|&i| self.cat == 0 || self.presets[i].cat == self.cats[self.cat - 1]).collect();
+        let q = self.query.to_lowercase();
+        self.filtered = (0..self.presets.len())
+            .filter(|&i| self.cat == 0 || self.presets[i].cat == self.cats[self.cat - 1])
+            .filter(|&i| q.is_empty() || self.presets[i].name.to_lowercase().contains(&q) || self.presets[i].cat.to_lowercase().contains(&q))
+            .collect();
         self.preset_choice.clear();
         for &i in &self.filtered { self.preset_choice.add_choice(&esc(&self.presets[i].name)); }
         self.preset_choice.set_value(self.filtered.iter().position(|&i| i == self.cur).map(|v| v as i32).unwrap_or(-1));
@@ -926,6 +998,20 @@ impl Browser {
         }
         for r in self.refresh.borrow().iter() { r(); }
         self.win.redraw();
+    }
+    /// v27: filter the list by a substring of the preset name or category and load the first match.
+    fn search(&mut self, q: &str) {
+        let q = q.trim().to_string();
+        let old = std::mem::replace(&mut self.query, q.clone());
+        self.cat = 0; self.cat_choice.set_value(0);
+        self.rebuild_list();
+        if self.filtered.is_empty() {
+            self.query = old; self.rebuild_list();
+            note_set(&format!("No preset matches \"{q}\""));
+            return;
+        }
+        note_set(&if q.is_empty() { String::new() } else { format!("Preset filter \"{q}\": {} matches  (press / to change, empty to clear)", self.filtered.len()) });
+        if !self.filtered.contains(&self.cur) { let first = self.filtered[0]; self.load(first); }
     }
     fn step(&mut self, dir: i32) {
         if self.filtered.is_empty() { return; }
@@ -1175,7 +1261,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     let hist = Rc::new(RefCell::new(crate::history::History::new(&sh.params.snapshot()))); // v11
     let pressed: Pressed = Rc::new(RefCell::new([0u8; 128]));
 
-    let mut win = window::Window::new(60, 40, 1240, 816, "");
+    let mut win = window::Window::new(60, 40, 1240, 842, "");
     win.set_label(&format!("{} {}", APP_ID, APP_VERSION));
     win.set_color(col(BG));
     win.make_resizable(false);
@@ -1639,11 +1725,41 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     wheel(sh.clone(), 40, r5, 28, 76, false);
     let mut kb = keyboard(sh.clone(), pressed.clone(), 76, r5, 76);
     let octave = Rc::new(Cell::new(48i32));
+    // v27: status bar - full name + value of the control under the pointer, with the gestures that work on it
+    let mut status_w = widget::Widget::new(0, 818, 1240, 24, "");
+    {
+        let shs = sh.clone();
+        status_w.draw(move |w| {
+            draw::set_draw_color(col(PANEL)); draw::draw_rectf(w.x(), w.y(), w.w(), w.h());
+            draw::set_draw_color(col(EDGE)); draw::draw_line(w.x(), w.y(), w.x() + w.w(), w.y());
+            let (hv, note) = status_key();
+            let (left, right): (String, String) = match hv {
+                Some((p, k)) => {
+                    let d = &PARAMS[p];
+                    let hint = match k {
+                        K_KNOB => "drag = change   Shift = fine   wheel = step   double-click = reset   middle-click = type a value   right-click = MIDI learn",
+                        K_TOGGLE => "click = switch   right-click = MIDI learn   Ctrl+right-click = clear mapping",
+                        _ => "click = open the list   wheel = step through   right-click = MIDI learn",
+                    };
+                    (format!("{}   {}", d.name, d.format(shs.params.get(p))), hint.to_string())
+                }
+                None if !note.is_empty() => (note, String::new()),
+                None => (String::new(), "F1 = help   PgUp / PgDn = presets   / = find preset   F2 F3 F4 = pages   Esc = panic   Ctrl+Z = undo".to_string()),
+            };
+            draw::set_font(Font::HelveticaBold, 11);
+            draw::set_draw_color(col(ACC2));
+            draw::draw_text2(&left, w.x() + 12, w.y() + 1, 420, w.h() - 1, Align::Left);
+            draw::set_font(Font::Helvetica, 10);
+            draw::set_draw_color(col(DIM));
+            draw::draw_text2(&right, w.x() + 430, w.y() + 1, w.w() - 442, w.h() - 1, Align::Right);
+        });
+    }
     win.end();
     for o in 0..2 { let lw = lab_window(&c, o); c.labs.borrow_mut().push(lw); }
     { let tw = texture_window(&c); c.labs.borrow_mut().push(tw); } // v25: index 2 // v23: hidden oscillator lab windows
 
     // page switching
+    let pager: Rc<RefCell<Box<dyn FnMut(usize)>>> = Rc::new(RefCell::new(Box::new(|_| {})));
     {
         let (mut gs, mut gd, mut gl) = (g_synth.clone(), g_drum.clone(), g_layer.clone());
         let (mut bs, mut bd, mut bl) = (b_synth.clone(), b_drums.clone(), b_layer.clone());
@@ -1656,12 +1772,13 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let mut s1 = show.clone(); b_synth.set_callback(move |_| s1(0));
         let mut s2 = show.clone(); b_drums.set_callback(move |_| s2(1));
         let mut s3 = show.clone(); b_layer.set_callback(move |_| s3(2));
+        *pager.borrow_mut() = Box::new(show.clone());
         show(0);
     }
 
     // ---------------------------------------------------- preset browser wiring
     let browser = Rc::new(RefCell::new(Browser {
-        sh: sh.clone(), refresh: refresh.clone(), presets: list, cats: vec![], cat: 0, filtered: vec![], cur: 1, layer_cb: layer_cb.clone(),
+        sh: sh.clone(), refresh: refresh.clone(), presets: list, cats: vec![], cat: 0, filtered: vec![], cur: 1, query: String::new(), layer_cb: layer_cb.clone(),
         cat_choice: cat_choice.clone(), preset_choice: preset_choice.clone(), win: win.clone(),
     }));
     {
@@ -1749,11 +1866,32 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         const KEYS: &str = "awsedftgyhujkolp;";
         let mut winc = win.clone();
         let (hist_k, refresh_k) = (hist.clone(), refresh.clone());
+        let (browser_k, pager_k) = (browser.clone(), pager.clone());
         win.handle(move |_, ev| {
             match ev {
                 Event::KeyDown | Event::Shortcut => {
                     // v11: Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo
                     let st = app::event_state();
+                    // v27: F1 help, F2-F4 pages, PgUp/PgDn presets, Esc panic, / or Ctrl+F find preset
+                    let k = app::event_key();
+                    if k == Key::F1 { help_window(); return true; }
+                    if k == Key::F2 || k == Key::F3 || k == Key::F4 {
+                        let pg = if k == Key::F2 { 0 } else if k == Key::F3 { 1 } else { 2 };
+                        (pager_k.borrow_mut())(pg); return true;
+                    }
+                    if k == Key::PageUp || k == Key::PageDown {
+                        if let Ok(mut b) = browser_k.try_borrow_mut() { b.step(if k == Key::PageDown { 1 } else { -1 }); }
+                        return true;
+                    }
+                    if k == Key::Escape { sh.push(SynthEvent::AllOff); sh.set_bend(0.0); return true; }
+                    let find = k.to_char() == Some('/') || (st.intersects(EventState::Ctrl | EventState::Command) && k.to_char().map(|c| c.to_ascii_lowercase()) == Some('f'));
+                    if find {
+                        let q = browser_k.try_borrow().map(|b| b.query.clone()).unwrap_or_default();
+                        if let Some(t) = dialog::input_default("Find preset (part of a name or category; empty = show all):", &q) {
+                            if let Ok(mut b) = browser_k.try_borrow_mut() { b.search(&t); }
+                        }
+                        return true;
+                    }
                     if st.intersects(EventState::Ctrl | EventState::Command) {
                         match app::event_key().to_char().map(|c| c.to_ascii_lowercase()) {
                             Some('z') => { apply_history(&sh, &hist_k, &refresh_k, !st.contains(EventState::Shift)); return true; }
@@ -1807,7 +1945,10 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let (audio_slot_t, recovery_t, bank_t) = (audio_slot.clone(), recovery.clone(), bank.clone());
         let (hist_t, mut bu, mut br) = (hist.clone(), b_undo.clone(), b_redo.clone());
         let (browser_t, refresh_t) = (browser.clone(), refresh.clone());
+        let (mut status_t, last_status) = (status_w.clone(), Rc::new(RefCell::new((None, String::new(), 0u32))));
         app::add_timeout3(0.04, move |h| {
+            // v27: repaint the status bar only when its text could have changed
+            { let (hv, note) = status_key(); let val = hv.map(|(p, _)| sh.params.get(p).to_bits()).unwrap_or(0); let cur = (hv, note, val); if *last_status.borrow() != cur { *last_status.borrow_mut() = cur; status_t.redraw(); } }
             // v13: MIDI program change -> preset; MIDI-moved parameters -> redraw widgets; learned map -> save
             let pc = sh.midi_pc.swap(u32::MAX, std::sync::atomic::Ordering::Relaxed);
             if pc != u32::MAX { if let Ok(mut b) = browser_t.try_borrow_mut() { b.load(pc as usize); } }

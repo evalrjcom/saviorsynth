@@ -1,4 +1,4 @@
-# saviorsynth_v26 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v27 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v26_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v26_linux_x86_64 && ./saviorsynth_v26_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v27_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v27_linux_x86_64 && ./saviorsynth_v27_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -194,10 +194,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v26 --list                         list presets
-saviorsynth_v26 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v26 --render all outdir/           render every preset
-saviorsynth_v26 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v27 --list                         list presets
+saviorsynth_v27 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v27 --render all outdir/           render every preset
+saviorsynth_v27 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building
@@ -261,3 +261,11 @@ A third, noise-based sound source: press **Tex** in the SUB/NOISE panel. Types: 
 
 ## Split keyboard instruments (v26)
 On the **LAYER** page, the new *SPLIT KEYBOARD* panel lets each side of the split play a different instrument: **Lower zone plays** and **Upper zone plays** each choose **Main (A)** (the patch on the SYNTH page), **Layer B** (the patch loaded on the LAYER page - the LAYER switch does not have to be on) or **Blend** (follows the crossfade; plain Main when LAYER B is off, which is the previous behaviour and the default). Example: a pad patch in the lower zone with chords/progressions, a lead patch in the upper zone. The split point and lead octave stay on the SYNTH page; the SPLIT switch is available on both pages. Notes that play Layer B only do not render the main patch at all, so they cost one voice, not two. Both zones share the main patch's effects. These settings are session settings and are not stored in presets.
+
+
+## Interface and usability pass (v27)
+- **Status bar** (new, bottom of the window): hover any knob, slider, switch or menu to see its full name, its exact value and the gestures that work on it. With nothing under the pointer it lists the main shortcuts.
+- **Type an exact value**: middle-click a knob or slider and enter a position in percent (whole numbers for stepped controls such as semitones). Double-click still resets, Shift+drag is fine, right-click is MIDI learn.
+- **Find presets**: press `/` (or Ctrl+F), type part of a name or category (for example `pad`, `bass`, `lab`); the preset list narrows to the matches and the first one loads. Empty text clears the filter. PgUp / PgDn step through the (filtered) list.
+- **Shortcuts**: F1 help window, F2 / F3 / F4 switch Synth / Drums / Layer pages, Esc = panic (all notes off).
+- **Visual feedback**: switches and knob rings now light up under the pointer.
