@@ -6,6 +6,7 @@ ENUMS = {
  "WARP_NAMES": ["Off","Sync","Bend +","Bend -","PWM","Mirror","Quantize","FM from other","AM from other","Ring other"],
  "MORPH_MODES": ["Crossfade","Smooth","Stepped"],
  "TEX_TYPES": ["Pitched Noise","Dust","Tuned Crackle","Stepped Random"],
+ "SPLIT_INSTS": ["Main (A)","Layer B","Blend"],
  "SUB_SHAPES": ["Sine","Triangle","Square","Saw"],
  "NOISE_TYPES": ["White","Pink","Brown"],
  "FILTER_TYPES": ["LP 12","LP 24","HP 12","HP 24","BP","Notch","Ladder 24","Ladder 12"],
@@ -164,6 +165,8 @@ add("LAYER_VEL","Velocity Crossfade",0,1,0,"Bool")
 add("SPLIT_ON","Split Keyboard",0,1,0,"Bool")
 add("SPLIT_KEY","Split Point",1,127,60,"Int","Note")
 add("SPLIT_OCT","Lead Octave",-2,2,0,"Int","Oct")
+add("SPLIT_LO","Lower Zone Plays",0,2,2,en("SPLIT_INSTS"))   # v26: which instrument each side of the split plays
+add("SPLIT_UP","Upper Zone Plays",0,2,2,en("SPLIT_INSTS"))
 # ---- drum machine (global, kept across preset changes): 8 tracks x 16 steps, step masks are bit fields (bit 0 = step 1)
 DRUMS = ["Kick","Snare","Clap","Hat C","Hat O","Tom","Rim","Perc"]
 add("DR_RUN","Drums",0,1,0,"Bool")

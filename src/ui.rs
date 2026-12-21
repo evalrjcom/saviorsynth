@@ -1521,6 +1521,16 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         label(20, 158, 1190, 14, "Effects, drums, looper, arpeggiator / chords and all global settings come from the main patch and apply to both layers. Layer B plays the same notes as A (polyphony is unchanged), at roughly twice the CPU per note.", DIM, 10);
         label(20, 176, 1190, 14, "Tip: right-click the crossfade slider to MIDI-learn it (e.g. a mod wheel substitute) and morph between the two sounds live.", DIM, 10);
 
+        panel(8, 346, 1224, 100, "SPLIT KEYBOARD  -  choose the instrument for each side");
+        {
+            let mut sp = toggle(&c, 22, 384, 96, 30, SPLIT_ON, "SPLIT");
+            sp.set_tooltip("Same switch as the SPLIT button on the SYNTH page (split point and lead octave are set there)");
+            t("LOWER ZONE PLAYS", 140, 376, 200); choice(&c, 140, 390, 200, 24, SPLIT_LO);
+            t("UPPER ZONE PLAYS", 360, 376, 200); choice(&c, 360, 390, 200, 24, SPLIT_UP);
+            label(580, 380, 640, 14, "Main (A) = the patch on the SYNTH page.  Layer B = the patch loaded above (LAYER switch not needed).", DIM, 10);
+            label(580, 396, 640, 14, "Blend = follows the crossfade above (plain Main when LAYER B is off). Lower zone = chords / arp / progression.", DIM, 10);
+            label(580, 412, 640, 14, "Both zones use the main patch's effects. Split point and lead octave are on the SYNTH page.", DIM, 10);
+        }
         panel(8, 216, 1224, 120, "LAYER B  -  patch");
         t("CATEGORY", 22, 244, 100); t("PRESET", 238, 244, 100);
         let mut cat = menu::Choice::new(22, 258, 208, 24, ""); style_choice(&mut cat);

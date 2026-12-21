@@ -388,6 +388,52 @@ mod tests {
         assert!(same(&render_layered(60, 127, &a_tw, &b_tw, &vx), &render_note_vel(60, 127, &b_tw)), "hard note -> layer B");
     }
 
+    /// v26: each side of the split keyboard can play Main (A), Layer B, or the layer blend.
+    #[test]
+    fn split_zones_choose_their_instrument() {
+        let a_tw = [(A_LEVEL, 0.9)];
+        let b_tw = [(A_LEVEL, 0.4), (A_OCT, 1.0)];
+        let sp = |lo: f32, up: f32| [(SPLIT_ON, 1.0), (SPLIT_KEY, 60.0), (SPLIT_LO, lo), (SPLIT_UP, up), (LAYER_ON, 0.0)];
+        let (a_hi, b_hi) = (render_note(72, &a_tw), render_note(72, &b_tw));
+        let (a_lo, b_lo) = (render_note(48, &a_tw), render_note(48, &b_tw));
+        assert!(!same(&a_hi, &b_hi) && !same(&a_lo, &b_lo));
+        // upper zone -> layer B even though the LAYER switch is off; lower zone -> main
+        assert!(same(&render_layered(72, 100, &a_tw, &b_tw, &sp(0.0, 1.0)), &b_hi), "upper zone should play layer B");
+        assert!(same(&render_layered(48, 100, &a_tw, &b_tw, &sp(0.0, 1.0)), &a_lo), "lower zone should play main");
+        // and the other way round
+        assert!(same(&render_layered(48, 100, &a_tw, &b_tw, &sp(1.0, 0.0)), &b_lo), "lower zone should play layer B");
+        assert!(same(&render_layered(72, 100, &a_tw, &b_tw, &sp(1.0, 0.0)), &a_hi), "upper zone should play main");
+        // Blend with the layer off = main patch (previous behaviour); with split off the zones are ignored
+        assert!(same(&render_layered(72, 100, &a_tw, &b_tw, &sp(2.0, 2.0)), &a_hi));
+        let mut off = sp(1.0, 1.0); off[0] = (SPLIT_ON, 0.0);
+        assert!(same(&render_layered(72, 100, &a_tw, &b_tw, &off), &a_hi), "split off: instruments ignored");
+        // Blend follows the layer crossfade when the layer is on
+        let mut bl = sp(2.0, 2.0).to_vec(); bl[4] = (LAYER_ON, 1.0); bl.push((LAYER_MIX, 1.0));
+        assert!(same(&render_layered(72, 100, &a_tw, &b_tw, &bl), &b_hi), "blend at mix 1 = layer B");
+    }
+
+    /// v26: a layer-B-only note must not leave a silent main voice behind, and must stop when the key does.
+    #[test]
+    fn layer_b_only_notes_release_cleanly() {
+        let bank = Arc::new(WaveBank::generate());
+        let shared = Shared::new();
+        let mut v = default_patch();
+        for (i, x) in [(SPLIT_ON, 1.0), (SPLIT_KEY, 60.0), (SPLIT_LO, 1.0), (SPLIT_UP, 1.0), (LAYER_ON, 0.0), (A_LEVEL, 0.8)] { v[i] = x; }
+        v[E1_R] = 0.05; // short release
+        let mut b = default_patch(); b[E1_R] = 0.05;
+        shared.params.load(&v); shared.layer.load(&b);
+        let mut eng = Engine::new(48000.0, shared.clone(), bank);
+        let mut buf = vec![0.0f32; 2 * 2400];
+        for n in [40u8, 52, 64, 76] { shared.note_on(n, 100); }
+        for _ in 0..4 { eng.fill(&mut buf); }
+        assert_eq!(eng.layer_active(), 4);
+        assert!(buf.iter().any(|x| x.abs() > 0.01), "layer B notes must be audible");
+        for n in [40u8, 52, 64, 76] { shared.note_off(n); }
+        for _ in 0..60 { eng.fill(&mut buf); }
+        assert_eq!(eng.layer_active(), 0, "layer B voices finished");
+        assert_eq!(shared.voices.load(std::sync::atomic::Ordering::Relaxed), 0, "no silent main voices left");
+    }
+
     fn render_note_vel(note: u8, vel: u8, tweak: &[(usize, f32)]) -> Vec<f32> { render_layered(note, vel, tweak, &[], &[(LAYER_ON, 0.0)]) }
 
     /// v18: layer B follows the key: released with A, no stuck voices, and survives voice stealing / sustain / panic.

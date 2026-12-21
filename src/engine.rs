@@ -549,6 +549,7 @@ pub struct Engine {
 
     voices: Vec<Voice>,
     // v18: layer B mirrors voice i of layer A (same note / gate / age), rendered with its own patch
+    lay_b: bool, // v26: layer B is in use (LAYER switch, or a split zone that plays it)
     voices_b: Vec<Voice>, snap_b: Vec<f32>, target_b: Vec<f32>, glob_lfo_b: [f32; 4],
     fx: Fx,
     glob_lfo: [f32; 4],
@@ -597,6 +598,7 @@ impl Engine {
         Engine {
             sr, shared, bank, user: vec![None; N_USER], target: snap.clone(), nmap: [NM_NONE; 128], nzone: [false; 128], snap,
             voices: (0..MAX_VOICES).map(|i| Voice::new(0x9E3779B9u32.wrapping_mul(i as u32 + 1))).collect(),
+            lay_b: false,
             voices_b: (0..MAX_VOICES).map(|i| { let mut v = Voice::new(0x85EBCA6Bu32.wrapping_mul(i as u32 + 7)); v.age = u64::MAX; v }).collect(),
             snap_b: snap_b0.clone(), target_b: snap_b0, glob_lfo_b: [0.0; 4],
             fx: Fx::new(sr), glob_lfo: [0.0; 4],
@@ -785,7 +787,12 @@ impl Engine {
 
     /// v18: keep layer B's voices mirroring layer A's lifecycle, set the equal-power crossfade gains and refresh B's patch.
     fn sync_layer(&mut self) {
-        if self.snap[LAYER_ON] < 0.5 {
+        // v26: with the split keyboard on, each zone can play Main (A), Layer B or the layer Blend, so B may be needed without LAYER_ON
+        let layer_on = self.snap[LAYER_ON] >= 0.5;
+        let split = self.snap[SPLIT_ON] >= 0.5;
+        let (lo, up) = ((self.snap[SPLIT_LO] as usize).min(2), (self.snap[SPLIT_UP] as usize).min(2));
+        self.lay_b = layer_on || (split && (lo == 1 || up == 1));
+        if !self.lay_b {
             for (a, b) in self.voices.iter_mut().zip(self.voices_b.iter_mut()) { a.gmul = 1.0; b.active = false; b.gate = false; b.age = u64::MAX; }
             return;
         }
@@ -799,8 +806,12 @@ impl Engine {
         for i in 0..MAX_VOICES {
             let (a, b) = (&mut self.voices[i], &mut self.voices_b[i]);
             // slider: one position for all notes; velocity mode: the mix is the crossover velocity, soft = A, hard = B
-            let p = if velx { ((a.vel - mix) * 2.0 + 0.5).clamp(0.0, 1.0) } else { mix };
-            let (ga, gb) = ((p * std::f32::consts::FRAC_PI_2).cos(), (p * std::f32::consts::FRAC_PI_2).sin());
+            let blend = if !layer_on { 0.0 } else if velx { ((a.vel - mix) * 2.0 + 0.5).clamp(0.0, 1.0) } else { mix };
+            // 0 = Main only, 1 = Layer B only, 2 = the crossfade above; without the split every note uses the crossfade
+            let zone = if split { if a.lead { up } else { lo } } else { 2 };
+            let p = match zone { 0 => 0.0, 1 => 1.0, _ => blend };
+            let (mut ga, gb) = ((p * std::f32::consts::FRAC_PI_2).cos(), (p * std::f32::consts::FRAC_PI_2).sin());
+            if p >= 1.0 { ga = 0.0; } // exactly silent: A is then not rendered at all (see render_block)
             a.gmul = ga; b.gmul = gb;
             if a.active {
                 // start B for a new note (or late, when the crossfade was opened while the key is held)
@@ -813,6 +824,8 @@ impl Engine {
                     }
                 } else if !a.gate && b.gate { b.release(); }
             } else if b.active && b.gate { b.release(); } // A finished: B must not outlive its key
+            // a silent A (zone plays Layer B only) is never rendered, so it cannot finish by itself: retire it once released
+            if a.active && ga == 0.0 && !a.gate && b.age == a.age { a.active = false; }
         }
     }
 
@@ -842,7 +855,7 @@ impl Engine {
         let glide_k = if g <= 0.0015 { 1.0 } else { 1.0 - (-(BLOCK as f32 * inv_sr) / (g * 0.25)).exp() };
         let mut bl = [0.0f32; BLOCK]; let mut br = [0.0f32; BLOCK];
         let mut nact = 0u32;
-        if self.snap[LAYER_ON] >= 0.5 && self.voices_b.iter().any(|v| v.active) {
+        if self.lay_b && self.voices_b.iter().any(|v| v.active) {
             // v18: layer B renders with its own patch (envelopes, LFOs, glide, modulation); effects stay the main patch's
             for i in 0..4 {
                 let rate = lfo_rate(&self.snap_b, i, bpm);
@@ -866,7 +879,7 @@ impl Engine {
                 modwheel: self.shared.get_mod(), glide_k,
             };
             for v in self.voices.iter_mut() {
-                if v.active { v.render(&ctx, &mut bl, &mut br); nact += 1; }
+                if v.active { if v.gmul > 0.0 { v.render(&ctx, &mut bl, &mut br); } nact += 1; } // gmul == 0: layer-B-only note, A stays silent and unrendered
             }
         }
         // safety net: never let a NaN/inf reach the FX state or the speakers

@@ -1,4 +1,4 @@
-# saviorsynth_v25 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v26 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v25_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v25_linux_x86_64 && ./saviorsynth_v25_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v26_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v26_linux_x86_64 && ./saviorsynth_v26_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -194,10 +194,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v25 --list                         list presets
-saviorsynth_v25 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v25 --render all outdir/           render every preset
-saviorsynth_v25 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v26 --list                         list presets
+saviorsynth_v26 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v26 --render all outdir/           render every preset
+saviorsynth_v26 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building
@@ -257,3 +257,7 @@ Every oscillator has a **Lab** button (next to its wavetable menu) that opens a 
 
 ## Texture oscillator (v25)
 A third, noise-based sound source: press **Tex** in the SUB/NOISE panel. Types: **Pitched Noise** (noise resonating at the played note; Color = resonance), **Dust** (random clicks; Density = rate, Color = darker), **Tuned Crackle** (dust ringing at the note) and **Stepped Random** (pitch-locked random steps; Density = step rate, Color = smoothing). It is mixed into the Noise route, so the Filter panel's *Noise* switch decides whether it is filtered. It costs far less CPU than a third wavetable oscillator (no unison, no table lookups). Nine showcase presets in the new **Lab** bank (FM matrix, feedback, stepped / smooth morph, textures) bring the factory total to 372.
+
+
+## Split keyboard instruments (v26)
+On the **LAYER** page, the new *SPLIT KEYBOARD* panel lets each side of the split play a different instrument: **Lower zone plays** and **Upper zone plays** each choose **Main (A)** (the patch on the SYNTH page), **Layer B** (the patch loaded on the LAYER page - the LAYER switch does not have to be on) or **Blend** (follows the crossfade; plain Main when LAYER B is off, which is the previous behaviour and the default). Example: a pad patch in the lower zone with chords/progressions, a lead patch in the upper zone. The split point and lead octave stay on the SYNTH page; the SPLIT switch is available on both pages. Notes that play Layer B only do not render the main patch at all, so they cost one voice, not two. Both zones share the main patch's effects. These settings are session settings and are not stored in presets.
