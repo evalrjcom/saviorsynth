@@ -63,7 +63,7 @@ impl Looper {
     fn finish_rec(&mut self) {
         self.stop_pending = false;
         let n = self.pos;
-        if n < 256 { self.state = LState::Empty; self.pos = 0; self.clr_a = n; return; }
+        if n < 256 { self.state = LState::Empty; self.pos = 0; self.clr_a = self.clr_a.max(n); return; }
         // fade the seam so the loop point never clicks
         let f = FADE.min(n / 2);
         for i in 0..f {
@@ -98,12 +98,14 @@ impl Looper {
                 LState::Armed => self.state = LState::Empty,
             },
             Cmd::Undo => if matches!(self.state, LState::Play | LState::Dub | LState::Stop) {
-                self.clr_b = self.len; // overdub layer is muted until the progressive clear finishes
+                self.clr_b = self.clr_b.max(self.len); // overdub layer is muted until the progressive clear finishes
                 if self.state == LState::Dub { self.state = LState::Play; }
             },
             Cmd::Clear => {
                 let used = self.len.max(if self.state == LState::Rec { self.pos } else { 0 });
-                self.clr_a = used; self.clr_b = self.len;
+                // v28 FIX: a second Clear while the first was still running reset the counters to 0 (len is already 0),
+                // abandoning the wipe - the old overdub then played back underneath the next take.
+                self.clr_a = self.clr_a.max(used); self.clr_b = self.clr_b.max(self.len);
                 self.state = LState::Empty; self.len = 0; self.pos = 0; self.target = 0; self.stop_pending = false;
             }
         }
@@ -192,6 +194,22 @@ mod tests {
         lp.command(Cmd::RecDub, 1, 120.0, SR, false); lp.command(Cmd::RecDub, 1, 120.0, SR, false); // Dub then Play, silent pass
         let out = run(&mut lp, 16000, |_| 0.0);
         assert!((out[8000] - 0.1).abs() < 1e-5, "fresh take only: {}", out[8000]);
+    }
+
+    #[test]
+    fn pressing_clear_twice_still_wipes_the_overdub_layer() {
+        let mut lp = Looper::new(SR);
+        lp.command(Cmd::RecDub, 1, 120.0, SR, false);
+        run(&mut lp, 16000, |_| 0.25);
+        lp.command(Cmd::RecDub, 1, 120.0, SR, false);
+        run(&mut lp, 16000, |_| 0.25);
+        lp.command(Cmd::Clear, 1, 120.0, SR, false);
+        lp.command(Cmd::Clear, 1, 120.0, SR, false);
+        run(&mut lp, 4000, |_| 0.0);
+        lp.command(Cmd::RecDub, 1, 120.0, SR, false);
+        run(&mut lp, 16000, |_| 0.1);
+        let out = run(&mut lp, 16000, |_| 0.0);
+        assert!((out[8000] - 0.1).abs() < 1e-5, "stale overdub: {}", out[8000]);
     }
 
     #[test]

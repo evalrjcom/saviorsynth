@@ -45,6 +45,11 @@ fn main() {
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     if flag("--help") || flag("-h") { usage(); return; }
     if flag("--version") { println!("{APP_ID} {APP_VERSION}"); return; }
+    // v28 FIX: a mistyped option (e.g. --selftset) used to start the GUI silently; reject it
+    const OPTS: [&str; 7] = ["--alias-report", "--selftest", "--render", "--list", "--note", "--seconds", "--version"];
+    if let Some(bad) = args.iter().find(|a| a.starts_with("--") && !OPTS.contains(&a.as_str())) {
+        eprintln!("unknown option '{bad}'\n"); usage(); std::process::exit(2);
+    }
     let list = presets::factory();
     if flag("--list") { for p in &list { println!("{:<10} {}", p.cat, p.name); } return; }
 

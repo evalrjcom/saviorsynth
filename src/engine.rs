@@ -560,11 +560,18 @@ pub struct Engine {
     perf_act: bool,
     latch: bool,
     sustain: bool,
+    last_mode: usize, // v28 FIX: Poly/Mono/Legato seen last block (a change must not orphan held voices)
     last_pitch: f32,
     age: u64,
     bend_s: f32,
     stage_l: [f32; BLOCK], stage_r: [f32; BLOCK], pos: usize,
     pk_l: f32, pk_r: f32, scope_ctr: u32,
+}
+
+#[inline]
+fn record_frame(q: &crossbeam_queue::ArrayQueue<f32>, dropped: &std::sync::atomic::AtomicU32, l: f32, r: f32) {
+    if q.capacity() - q.len() >= 2 { let _ = q.push(l); let _ = q.push(r); }
+    else { dropped.fetch_add(1, Ordering::Relaxed); }
 }
 
 #[inline] fn soft_clip(x: f32) -> f32 {
@@ -595,8 +602,12 @@ impl Engine {
     pub fn new(sr: f32, shared: Arc<Shared>, bank: Arc<WaveBank>) -> Engine {
         let snap = shared.params.snapshot();
         let snap_b0 = shared.layer.snapshot();
+        // v28 FIX: after an audio-device reconnect a *new* engine is built; it used to start with empty user slots,
+        // silently turning every imported wavetable into Basic Shapes. Adopt the UI-side copies (not on the audio thread).
+        let user = shared.user_tabs.lock().map(|g| g.clone()).unwrap_or_else(|_| vec![None; N_USER]);
+        let last_mode = snap[MODE] as usize;
         Engine {
-            sr, shared, bank, user: vec![None; N_USER], target: snap.clone(), nmap: [NM_NONE; 128], nzone: [false; 128], snap,
+            last_mode, sr, shared, bank, user, target: snap.clone(), nmap: [NM_NONE; 128], nzone: [false; 128], snap,
             voices: (0..MAX_VOICES).map(|i| Voice::new(0x9E3779B9u32.wrapping_mul(i as u32 + 1))).collect(),
             lay_b: false,
             voices_b: (0..MAX_VOICES).map(|i| { let mut v = Voice::new(0x85EBCA6Bu32.wrapping_mul(i as u32 + 7)); v.age = u64::MAX; v }).collect(),
@@ -611,6 +622,8 @@ impl Engine {
 
     fn pick_voice(&self, limit: usize, note: u8, lead: bool) -> usize {
         if let Some(i) = (0..limit).find(|&i| self.voices[i].active && self.voices[i].note == note && self.voices[i].lead == lead) { return i; }
+        // v28 FIX: prefer a slot whose layer-B twin has also finished, so a new note does not cut off B's release tail
+        if let Some(i) = (0..limit).find(|&i| !self.voices[i].active && !(self.lay_b && self.voices_b[i].active)) { return i; }
         if let Some(i) = (0..limit).find(|&i| !self.voices[i].active) { return i; }
         // steal: quietest releasing voice, else oldest
         let mut best = 0usize; let mut score = f32::MAX;
@@ -748,14 +761,16 @@ impl Engine {
                 Some(Event::NoteOn(n, v)) => {
                     // v10: remember what this key turned into; a repeated NoteOn (no NoteOff between) first releases the old mapping
                     let k = (n as usize).min(127);
-                    let old = self.nmap[k];
-                    if old < NM_DROP { // release the previous mapping of this key in whichever zone it went to
-                        if self.nzone[k] { self.note_off(old, true); }
-                        else if Some(old) != self.map_note(n) { self.perf.track_off(old, self.latch); if !self.perf_act { self.note_off(old, false); } }
-                    }
                     // v16: split keyboard - decided once per key press and remembered in nzone for the matching NoteOff
                     let lead = self.snap[SPLIT_ON] >= 0.5 && n as f32 >= self.snap[SPLIT_KEY];
                     let mapped = self.map_note(n).and_then(|m| if lead { let x = m as i32 + 12 * self.snap[SPLIT_OCT] as i32; if (0..=127).contains(&x) { Some(x as u8) } else { None } } else { Some(m) });
+                    // v28 FIX: release the previous mapping when the note OR the zone changes. Comparing only the note left a
+                    // voice hanging forever if Split was toggled between two NoteOns of the same key (lead octave 0).
+                    let old = self.nmap[k];
+                    if old < NM_DROP && (mapped != Some(old) || self.nzone[k] != lead) {
+                        if self.nzone[k] { self.note_off(old, true); }
+                        else { self.perf.track_off(old, self.latch); if !self.perf_act { self.note_off(old, false); } }
+                    }
                     match mapped {
                         Some(m) => {
                             self.nmap[k] = m; self.nzone[k] = lead;
@@ -774,7 +789,7 @@ impl Engine {
                     let m = if m == NM_NONE { n } else { m };
                     self.perf.track_off(m, self.latch); if !self.perf_act { self.note_off(m, false); }
                 }
-                Some(Event::AllOff) => { self.nmap = [NM_NONE; 128]; self.nzone = [false; 128]; self.nzone = [false; 128]; self.perf.reset(); self.all_off(); }
+                Some(Event::AllOff) => { self.nmap = [NM_NONE; 128]; self.nzone = [false; 128]; self.perf.reset(); self.all_off(); }
                 // AUDIT: a preset change used to call all_off(), which also cleared the sustain-pedal state while the pedal was still down
                 Some(Event::SoundChange) => { self.release_voices(false); if self.perf_act { self.perf.resync(); } }
                 Some(Event::Sustain(b)) => self.set_sustain(b),
@@ -838,6 +853,10 @@ impl Engine {
             let r = self.target[i];
             if PARAMS[i].is_discrete() { self.snap[i] = r; } else { self.snap[i] += (r - self.snap[i]) * SMOOTH; }
         }
+        // v28 FIX: switching Poly <-> Mono/Legato (menu, undo, morph, MIDI CC) while keys were held left the poly voices
+        // ringing forever, because mono NoteOff only looks at voice 0. Release everything and re-trigger the chord/arp stage.
+        let mode_now = self.snap[MODE] as usize;
+        if mode_now != self.last_mode { self.last_mode = mode_now; self.release_voices(false); self.perf.resync(); }
         self.drain_events();
         self.run_performance();
         self.sync_layer();
@@ -913,7 +932,9 @@ impl Engine {
             let (ll, lr) = self.looper.process(l, r, lvol);
             let l = soft_clip(l + ll); let r = soft_clip(r + lr);
             self.stage_l[i] = l; self.stage_r[i] = r;
-            if rec { if self.shared.rec_q.push(l).is_err() || self.shared.rec_q.push(r).is_err() { self.shared.rec_drop.fetch_add(1, Ordering::Relaxed); } } // v17: WAV recorder tap (lock-free)
+            // v17: WAV recorder tap (lock-free). v28 FIX: push whole frames only - if L fitted and R did not, every later
+            // sample of the take landed in the wrong channel. (Single producer, so the free space cannot shrink under us.)
+            if rec { record_frame(&self.shared.rec_q, &self.shared.rec_drop, l, r); }
             self.pk_l = (self.pk_l * 0.9998).max(l.abs());
             self.pk_r = (self.pk_r * 0.9998).max(r.abs());
             self.scope_ctr += 1;
@@ -939,5 +960,75 @@ impl Engine {
         }
         self.shared.peak_l.store(self.pk_l.to_bits(), Ordering::Relaxed);
         self.shared.peak_r.store(self.pk_r.to_bits(), Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod v28_tests {
+    use super::*;
+
+    fn engine(v: &[f32]) -> (Arc<Shared>, Engine) {
+        let sh = Shared::new();
+        sh.params.load(v);
+        let e = Engine::new(48000.0, sh.clone(), Arc::new(WaveBank::generate()));
+        (sh, e)
+    }
+    fn run(e: &mut Engine, blocks: usize) { let mut b = [0.0f32; BLOCK * 2]; for _ in 0..blocks { e.fill(&mut b); } }
+    fn gated(e: &Engine) -> usize { e.voices.iter().filter(|v| v.active && v.gate).count() }
+
+    #[test]
+    fn mode_change_with_keys_held_never_leaves_a_stuck_voice() {
+        let (sh, mut e) = engine(&default_patch());
+        for n in [60, 64, 67] { sh.note_on(n, 100); }
+        run(&mut e, 4);
+        assert_eq!(gated(&e), 3);
+        sh.params.set(MODE, 1.0);
+        run(&mut e, 4);
+        for n in [60, 64, 67] { sh.note_off(n); }
+        run(&mut e, 4);
+        assert_eq!(gated(&e), 0);
+    }
+
+    #[test]
+    fn repeated_note_on_across_a_split_toggle_releases_the_old_voice() {
+        let mut v = default_patch(); v[SPLIT_KEY] = 48.0; v[SPLIT_OCT] = 0.0;
+        let (sh, mut e) = engine(&v);
+        sh.note_on(60, 100); run(&mut e, 4);
+        sh.params.set(SPLIT_ON, 1.0); run(&mut e, 4);
+        sh.note_on(60, 100); run(&mut e, 4);
+        sh.note_off(60); run(&mut e, 4);
+        assert_eq!(gated(&e), 0);
+    }
+
+    #[test]
+    fn a_new_engine_keeps_the_imported_wavetables() {
+        let sh = Shared::new();
+        let t = UserTable::from_frames("r", &[vec![0.0, 1.0, 0.0, -1.0]]).unwrap();
+        assert!(sh.install_table(2, Arc::new(t)));
+        while sh.wt_in.pop().is_some() {} // the previous (lost) engine already consumed the hand-over
+        let e = Engine::new(48000.0, sh, Arc::new(WaveBank::generate()));
+        assert!(e.user[2].is_some());
+    }
+
+    #[test]
+    fn layer_release_tail_is_not_cut_by_the_next_note() {
+        let mut v = default_patch(); v[LAYER_ON] = 1.0; v[LAYER_MIX] = 0.5; v[ENV[0].r] = 0.005;
+        let sh = Shared::new();
+        sh.params.load(&v);
+        let mut b = default_patch(); b[ENV[0].r] = 3.0;
+        sh.layer.load(&b);
+        let mut e = Engine::new(48000.0, sh.clone(), Arc::new(WaveBank::generate()));
+        sh.note_on(60, 100); run(&mut e, 20);
+        sh.note_off(60); run(&mut e, 200); // A has finished, B is still releasing
+        sh.note_on(64, 100); run(&mut e, 4);
+        assert_eq!(e.layer_active(), 2);
+    }
+
+    #[test]
+    fn recorder_tap_never_splits_a_stereo_frame() {
+        let q = crossbeam_queue::ArrayQueue::new(5);
+        let d = std::sync::atomic::AtomicU32::new(0);
+        for _ in 0..4 { record_frame(&q, &d, 0.1, 0.2); }
+        assert_eq!((q.len(), d.load(Ordering::Relaxed)), (4, 2));
     }
 }

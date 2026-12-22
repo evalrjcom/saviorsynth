@@ -33,9 +33,10 @@ const K_CHOICE: u8 = 2;
 thread_local! {
     static HOVER: Cell<Option<(usize, u8)>> = const { Cell::new(None) };
     static NOTE: RefCell<String> = const { RefCell::new(String::new()) };
+    static PRESET: RefCell<String> = const { RefCell::new(String::new()) }; // v28: "name  12/372  edited"
 }
 fn help_window() {
-    let mut w = window::Window::new(0, 0, 560, 420, "saviorsynth - shortcuts");
+    let mut w = window::Window::new(0, 0, 560, 420, "saviorsynth - shortcuts").center_screen();
     w.set_color(col(BG));
     w.make_modal(true);
     let rows: &[(&str, &str)] = &[
@@ -63,12 +64,13 @@ fn help_window() {
     { let mut ww = w.clone(); ok.set_callback(move |_| ww.hide()); }
     w.end(); w.show();
     while w.shown() { app::wait(); }
+    app::delete_widget(w); // v28 FIX: hidden windows are not freed; every F1 press leaked one
 }
 
 fn hover_set(p: Option<(usize, u8)>) { HOVER.with(|h| h.set(p)); }
 fn hover_is(p: usize) -> bool { HOVER.with(|h| h.get().map(|x| x.0) == Some(p)) }
 fn note_set(t: &str) { NOTE.with(|n| *n.borrow_mut() = t.to_string()); }
-fn status_key() -> (Option<(usize, u8)>, String) { (HOVER.with(|h| h.get()), NOTE.with(|n| n.borrow().clone())) }
+fn status_key() -> (Option<(usize, u8)>, String, String) { (HOVER.with(|h| h.get()), NOTE.with(|n| n.borrow().clone()), PRESET.with(|n| n.borrow().clone())) }
 
 /// Parse a typed number (accepts a comma as decimal separator and a trailing %).
 fn parse_num(t: &str) -> Option<f32> {
@@ -151,7 +153,14 @@ struct Ctx { sh: Arc<Shared>, bank: Arc<WaveBank>, refresh: Refresh, slots: Rc<R
 #[derive(Clone, Copy, PartialEq)]
 enum Style { Knob, VSlider, HSlider }
 
-fn esc(s: &str) -> String { s.replace('&', "&&").replace('/', "\\/") }
+// v28 FIX: FLTK menus also treat '|' as "next item", a leading '_' as a divider and '\' as an escape, so a preset or MIDI
+// port name containing them shifted every later index (the wrong preset loaded).
+fn esc(s: &str) -> String {
+    let t = s.replace('\\', "\\\\").replace('&', "&&").replace('/', "\\/").replace('|', "\u{a6}");
+    if t.starts_with('_') { format!("\\{t}") } else { t }
+}
+/// v28 FIX: browser lists need different escaping from menus ('@' is a format code; '/' and '&' are literal).
+fn esc_line(s: &str) -> String { if s.starts_with('@') { format!("@.{s}") } else { s.to_string() } }
 
 // ------------------------------------------------------------------ small widgets
 
@@ -470,7 +479,7 @@ fn import_dialog(c: &Ctx, osc: usize) {
         move |v: Vec<wavimport::Entry>| {
             let (mut l, mut st) = (list.clone(), status.clone());
             l.clear();
-            for e in v.iter() { l.add(&esc(&e.label)); }
+            for e in v.iter() { l.add(&esc_line(&e.label)); }
             st.set_label(&format!("{} item(s) found", v.len()));
             *entries.borrow_mut() = v;
             l.redraw(); st.redraw();
@@ -514,6 +523,7 @@ fn import_dialog(c: &Ctx, osc: usize) {
     { let f = do_load.clone(); list.set_callback(move |_| { if app::event() == Event::Released && app::event_clicks() { f(); } }); }
     { let mut w = win.clone(); b_close.set_callback(move |_| w.hide()); }
     while win.shown() { app::wait(); }
+    app::delete_widget(win); // v28 FIX: the import window leaked on every open
     app::redraw();
 }
 
@@ -947,6 +957,7 @@ struct Browser {
     cat: usize, // 0 = All
     filtered: Vec<usize>,
     cur: usize,
+    loaded: Vec<f32>, // v28: values right after the last load / save (to show "edited")
     query: String, // v27: preset name / category filter (empty = none)
     layer_cb: Rc<RefCell<Option<Box<dyn FnMut(&str)>>>>, // v18: tells the LAYER page which patch layer B now holds
     cat_choice: menu::Choice,
@@ -988,6 +999,7 @@ impl Browser {
         }
         // while the chord/arp stage plays, only swap the sound (keys, latch, progression position and arp clock continue)
         let _ = perf_on;
+        self.loaded = self.sh.params.snapshot();
         self.sh.push(SynthEvent::SoundChange); // AUDIT: keeps pedal state; with an idle stage it just releases the old sound
         if self.cat != 0 && self.presets[idx].cat != self.cats[self.cat - 1] {
             self.cat = self.cats.iter().position(|c| *c == self.presets[idx].cat).map(|i| i + 1).unwrap_or(0);
@@ -998,6 +1010,16 @@ impl Browser {
         }
         for r in self.refresh.borrow().iter() { r(); }
         self.win.redraw();
+    }
+    /// v28: the current sound differs from what was loaded (sound parameters only).
+    fn edited(&self) -> bool {
+        let now = self.sh.params.snapshot();
+        !self.loaded.is_empty() && (0..PARAM_COUNT).any(|i| is_sound(i) && now[i] != self.loaded[i])
+    }
+    fn describe(&self) -> String {
+        let Some(p) = self.presets.get(self.cur) else { return String::new() };
+        let pos = self.filtered.iter().position(|&i| i == self.cur).map(|v| format!("{}/{}", v + 1, self.filtered.len())).unwrap_or_default();
+        format!("{}   {}{}", p.name, pos, if self.edited() { "   \u{2022} edited" } else { "" })
     }
     /// v27: filter the list by a substring of the preset name or category and load the first match.
     fn search(&mut self, q: &str) {
@@ -1015,13 +1037,15 @@ impl Browser {
     }
     fn step(&mut self, dir: i32) {
         if self.filtered.is_empty() { return; }
-        let pos = self.filtered.iter().position(|&i| i == self.cur).unwrap_or(0) as i32;
         let n = self.filtered.len() as i32;
+        // v28 FIX: with the current preset outside the list, "next" skipped the first entry
+        let pos = self.filtered.iter().position(|&i| i == self.cur).map(|p| p as i32).unwrap_or(if dir > 0 { -1 } else { 0 });
         let next = self.filtered[((pos + dir).rem_euclid(n)) as usize];
         self.load(next);
     }
     fn add_user(&mut self, p: Preset) {
         self.presets.push(p);
+        self.query.clear(); // v28 FIX: an active search filter hid the preset that was just loaded from file
         self.rebuild_cats();
         let idx = self.presets.len() - 1;
         self.cat = self.cats.iter().position(|c| *c == self.presets[idx].cat).map(|i| i + 1).unwrap_or(0);
@@ -1226,7 +1250,8 @@ fn randomize(sh: &Shared) {
 
 pub(crate) fn write_atomic(path: &std::path::Path, data: &str) -> std::io::Result<()> {
     use std::io::Write;
-    let tmp = path.with_extension("scpreset.tmp");
+    // v28 FIX: append ".tmp" (replacing the extension gave midi_map.scpreset.tmp and could collide between sibling files)
+    let mut tmp = path.as_os_str().to_owned(); tmp.push(".tmp"); let tmp = std::path::PathBuf::from(tmp);
     let _ = std::fs::remove_file(&tmp);
     let res = (|| { let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?; f.write_all(data.as_bytes())?; f.sync_all()?; std::fs::rename(&tmp, path) })();
     if res.is_err() { let _ = std::fs::remove_file(&tmp); } // AUDIT: a failed save no longer leaves a stray .tmp file behind
@@ -1265,8 +1290,6 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     win.set_label(&format!("{} {}", APP_ID, APP_VERSION));
     win.set_color(col(BG));
     win.make_resizable(false);
-    win.set_callback(|_| { if app::event() == Event::Close { app::quit(); } }); // Esc must not close the synth
-
     // ---------------------------------------------------- top bar
     {
         let mut logo = label(14, 6, 180, 24, "SAVIORSYNTH", ACC, 18);
@@ -1283,6 +1306,11 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     let mut b_init = button::Button::new(838, 12, 50, 24, "Init");
     for b in [&mut prev, &mut next, &mut b_save, &mut b_load, &mut b_rand, &mut b_init] { style_button(b); }
     style_choice(&mut cat_choice); style_choice(&mut preset_choice);
+    // v28: tooltips on the toolbar
+    prev.set_tooltip("Previous preset (PgUp)"); next.set_tooltip("Next preset (PgDn)");
+    cat_choice.set_tooltip("Preset category"); preset_choice.set_tooltip("Preset (press / to search)");
+    b_save.set_tooltip("Save the current sound to a .scpreset file"); b_load.set_tooltip("Load a .scpreset file");
+    b_rand.set_tooltip("Generate a random patch (Ctrl+Z to go back)"); b_init.set_tooltip("Reset to the Init Saw patch");
     let mut b_synth = button::Button::new(900, 12, 62, 24, "SYNTH");
     let mut b_drums = button::Button::new(966, 12, 66, 24, "DRUMS");
     let mut b_layer = button::Button::new(1036, 12, 62, 24, "LAYER");
@@ -1294,7 +1322,10 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     chan_choice.set_tooltip("MIDI channel filter (All = omni)");
     chan_choice.add_choice("All"); for n in 1..=16 { chan_choice.add_choice(&n.to_string()); }
     chan_choice.set_value(0);
-    { let sh = sh.clone(); chan_choice.set_callback(move |ch| sh.midi_chan.store(ch.value().max(0) as u32, std::sync::atomic::Ordering::Relaxed)); }
+    { let sh = sh.clone(); chan_choice.set_callback(move |ch| {
+        sh.midi_chan.store(ch.value().max(0) as u32, std::sync::atomic::Ordering::Relaxed);
+        sh.push(SynthEvent::AllOff); sh.set_bend(0.0); // v28 FIX: NoteOffs of held keys would now be filtered out
+    }); }
     label(1096, 1, 90, 12, "MIDI input", DIM, 9); label(1192, 1, 40, 12, "Chan", DIM, 9);
     let audio_lbl = label(236, 38, 470, 12, &format!("Audio: {}", audio_info), if audio_ok { DIM } else { 0xe05050 }, 9);
 
@@ -1732,7 +1763,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         status_w.draw(move |w| {
             draw::set_draw_color(col(PANEL)); draw::draw_rectf(w.x(), w.y(), w.w(), w.h());
             draw::set_draw_color(col(EDGE)); draw::draw_line(w.x(), w.y(), w.x() + w.w(), w.y());
-            let (hv, note) = status_key();
+            let (hv, note, preset) = status_key();
             let (left, right): (String, String) = match hv {
                 Some((p, k)) => {
                     let d = &PARAMS[p];
@@ -1744,7 +1775,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
                     (format!("{}   {}", d.name, d.format(shs.params.get(p))), hint.to_string())
                 }
                 None if !note.is_empty() => (note, String::new()),
-                None => (String::new(), "F1 = help   PgUp / PgDn = presets   / = find preset   F2 F3 F4 = pages   Esc = panic   Ctrl+Z = undo".to_string()),
+                None => (preset, "F1 = help   PgUp / PgDn = presets   / = find preset   F2 F3 F4 = pages   Esc = panic   Ctrl+Z = undo".to_string()),
             };
             draw::set_font(Font::HelveticaBold, 11);
             draw::set_draw_color(col(ACC2));
@@ -1764,6 +1795,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let (mut gs, mut gd, mut gl) = (g_synth.clone(), g_drum.clone(), g_layer.clone());
         let (mut bs, mut bd, mut bl) = (b_synth.clone(), b_drums.clone(), b_layer.clone());
         let mut show = move |page: usize| {
+            hover_set(None); // v28 FIX: a hidden widget never gets Leave, so the status bar kept describing it
             gs.hide(); gd.hide(); gl.hide();
             match page { 1 => gd.show(), 2 => gl.show(), _ => gs.show() }
             bs.set_color(col(if page == 0 { ACC } else { PANEL })); bd.set_color(col(if page == 1 { ACC } else { PANEL })); bl.set_color(col(if page == 2 { ACC } else { PANEL }));
@@ -1778,7 +1810,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
 
     // ---------------------------------------------------- preset browser wiring
     let browser = Rc::new(RefCell::new(Browser {
-        sh: sh.clone(), refresh: refresh.clone(), presets: list, cats: vec![], cat: 0, filtered: vec![], cur: 1, query: String::new(), layer_cb: layer_cb.clone(),
+        sh: sh.clone(), refresh: refresh.clone(), presets: list, cats: vec![], cat: 0, filtered: vec![], cur: 1, query: String::new(), loaded: Vec::new(), layer_cb: layer_cb.clone(),
         cat_choice: cat_choice.clone(), preset_choice: preset_choice.clone(), win: win.clone(),
     }));
     {
@@ -1812,7 +1844,10 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
             // v18: with layering on, the preset carries layer B's patch too (a recallable stack)
             let layer = (vals[LAYER_ON] >= 0.5).then(|| sh.layer.snapshot());
             let p = Preset { name, cat: "User".into(), vals, layer };
-            if let Err(e) = write_atomic(&path, &presets::to_text(&p, APP_ID)) { dialog::alert_default(&format!("Could not save preset:\n{e}")); }
+            match write_atomic(&path, &presets::to_text(&p, APP_ID)) {
+                Ok(()) => { b.borrow_mut().loaded = p.vals.clone(); note_set(&format!("Saved {}", path.display())); }
+                Err(e) => dialog::alert_default(&format!("Could not save preset:\n{e}")),
+            }
         });
     }
     {
@@ -1835,6 +1870,16 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         });
     }
 
+    // v28: closing the window with unsaved sound edits asks first
+    {
+        let b = browser.clone();
+        win.set_callback(move |_| {
+            if app::event() != Event::Close { return; } // Esc must not close the synth
+            let edited = b.try_borrow().map(|b| b.edited()).unwrap_or(false);
+            if !edited || dialog::choice2_default("The current sound has unsaved changes.", "Keep playing", "Quit", "") == Some(1) { app::quit(); }
+        });
+    }
+
     // ---------------------------------------------------- MIDI
     crate::midimap::load(&sh); // v13: restore learned controller assignments
     let midi_ports = midi::list_ports();
@@ -1846,6 +1891,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let (sh, mc) = (sh.clone(), midi_conn.clone());
         midi_choice.set_callback(move |ch| {
             *mc.borrow_mut() = None;
+            sh.push(SynthEvent::AllOff); sh.set_bend(0.0); // v28 FIX: the old port can no longer send its NoteOffs
             let v = ch.value();
             if v > 0 {
                 match midi::connect((v - 1) as usize, sh.clone()) {
@@ -1860,11 +1906,12 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
     }
 
     // ---------------------------------------------------- computer keyboard
+    let held_keys: Rc<RefCell<HashMap<char, u8>>> = Rc::new(RefCell::new(HashMap::new()));
+    let pressed_t = pressed.clone();
     {
         let (sh, pr, oct, mut kbw) = (sh.clone(), pressed.clone(), octave.clone(), kb.clone());
-        let held: Rc<RefCell<HashMap<char, u8>>> = Rc::new(RefCell::new(HashMap::new()));
+        let held = held_keys.clone();
         const KEYS: &str = "awsedftgyhujkolp;";
-        let mut winc = win.clone();
         let (hist_k, refresh_k) = (hist.clone(), refresh.clone());
         let (browser_k, pager_k) = (browser.clone(), pager.clone());
         win.handle(move |_, ev| {
@@ -1903,7 +1950,7 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
                     let Some(ch) = app::event_key().to_char().map(|c| c.to_ascii_lowercase()) else { return false };
                     if ch == 'z' || ch == 'x' {
                         oct.set((oct.get() + if ch == 'x' { 12 } else { -12 }).clamp(12, 84));
-                        winc.set_label(&format!("{} {}   [keyboard base: C{}]", APP_ID, APP_VERSION, oct.get() / 12 - 1));
+                        note_set(&format!("Computer keyboard octave: C{}", oct.get() / 12 - 1));
                         return true;
                     }
                     if let Some(i) = KEYS.find(ch) {
@@ -1945,10 +1992,20 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
         let (audio_slot_t, recovery_t, bank_t) = (audio_slot.clone(), recovery.clone(), bank.clone());
         let (hist_t, mut bu, mut br) = (hist.clone(), b_undo.clone(), b_redo.clone());
         let (browser_t, refresh_t) = (browser.clone(), refresh.clone());
-        let (mut status_t, last_status) = (status_w.clone(), Rc::new(RefCell::new((None, String::new(), 0u32))));
+        let (mut status_t, last_status) = (status_w.clone(), Rc::new(RefCell::new((None, String::new(), String::new(), 0u32))));
+        let mut note_seen = (String::new(), 0.0f64);
+        let held_t = held_keys.clone();
         app::add_timeout3(0.04, move |h| {
             // v27: repaint the status bar only when its text could have changed
-            { let (hv, note) = status_key(); let val = hv.map(|(p, _)| sh.params.get(p).to_bits()).unwrap_or(0); let cur = (hv, note, val); if *last_status.borrow() != cur { *last_status.borrow_mut() = cur; status_t.redraw(); } }
+            { if let Ok(b) = browser_t.try_borrow() { PRESET.with(|t| *t.borrow_mut() = b.describe()); }
+              // transient messages disappear after ~4 s
+              let n = status_key().1;
+              if n != note_seen.0 { note_seen = (n, t0.elapsed().as_secs_f64()); } else if !note_seen.0.is_empty() && t0.elapsed().as_secs_f64() - note_seen.1 > 4.0 { note_set(""); }
+              let (hv, note, preset) = status_key(); let val = hv.map(|(p, _)| sh.params.get(p).to_bits()).unwrap_or(0); let cur = (hv, note, preset, val); if *last_status.borrow() != cur { *last_status.borrow_mut() = cur; status_t.redraw(); } }
+            // v28 FIX: a dialog swallows the KeyUp of a held computer key (stuck note) - let go when one is open
+            if app::modal().is_some() && !held_t.borrow().is_empty() {
+                for (_, n) in held_t.borrow_mut().drain() { release(&sh, &pressed_t, n); }
+            }
             // v13: MIDI program change -> preset; MIDI-moved parameters -> redraw widgets; learned map -> save
             let pc = sh.midi_pc.swap(u32::MAX, std::sync::atomic::Ordering::Relaxed);
             if pc != u32::MAX { if let Ok(mut b) = browser_t.try_borrow_mut() { b.load(pc as usize); } }
@@ -2005,7 +2062,9 @@ pub fn run(bank: Arc<WaveBank>, list: Vec<Preset>) {
                     else { finished = Some(()); }
                 }
                 if finished.is_some() {
-                    if let Some((r, _)) = rec_t.borrow_mut().take() {
+                    // v28 FIX: take() into a local first - the RefCell stayed mutably borrowed while the alert's event loop ran
+                    let taken = rec_t.borrow_mut().take();
+                    if let Some((r, _)) = taken {
                         let path = r.path.clone(); let o = r.stop(&sh);
                         b_rec_t.set_label("REC WAV"); b_rec_t.set_label_color(col(TXT)); b_rec_t.redraw();
                         report_take(&path, &o);
@@ -2037,6 +2096,13 @@ mod tests {
     use crate::params::default_patch;
 
     fn with(pairs: &[(usize, f32)]) -> Vec<f32> { let mut v = default_patch(); for &(i, x) in pairs { v[i] = x; } v }
+
+    #[test]
+    fn menu_labels_cannot_add_extra_entries() {
+        let mut ch = menu::Choice::new(0, 0, 10, 10, "");
+        for n in ["a|b|c", "_x", "back\\slash", "plain"] { ch.add_choice(&esc(n)); }
+        assert_eq!(ch.size() - 1, 4, "one menu item per name (size includes the terminator)");
+    }
 
     #[test]
     fn instrument_change_keeps_running_progression_and_arp() {

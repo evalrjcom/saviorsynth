@@ -76,6 +76,8 @@ pub fn parse_wav(b: &[u8]) -> Result<Wav, String> {
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+    // v28 FIX: a remembered path can turn into a FIFO / device node; opening one would freeze the UI at start-up
+    if !std::fs::metadata(path).map_err(|e| e.to_string())?.is_file() { return Err("not a regular file".into()); }
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut v = Vec::new();
     f.take(MAX_FILE + 1).read_to_end(&mut v).map_err(|e| e.to_string())?;
@@ -180,7 +182,7 @@ fn scan_dir(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Entry>, budget:
     *budget -= files.len();
     if files.len() >= 2 {
         let name = if dir == root { stem(dir) } else { rel(dir) };
-        out.push(Entry { label: format!("[morph] {} ({} waves)", name, files.len().min(MORPH_FILES.max(files.len()))), src: Source::Folder(dir.to_path_buf()) });
+        out.push(Entry { label: format!("[morph] {} ({} waves)", name, files.len()), src: Source::Folder(dir.to_path_buf()) });
     }
     for f in &files { if out.len() < MAX_ENTRIES { out.push(Entry { label: rel(f), src: Source::File(f.clone()) }); } }
     let mut subs: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten()

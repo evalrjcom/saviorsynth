@@ -1,4 +1,4 @@
-# saviorsynth_v27 — wavetable synthesizer (Rust + FLTK)
+# saviorsynth_v28 — wavetable synthesizer (Rust + FLTK)
 
 A standalone wavetable synth with one-key chords, progressions and an arpeggiator for **Windows (x64)** and **Linux (x86_64)**.
 Single self-contained executable, no runtime dependencies besides the system audio/GUI libraries
@@ -12,8 +12,8 @@ Single self-contained executable, no runtime dependencies besides the system aud
 
 | Platform | Run |
 |---|---|
-| Windows 10/11 x64 | double-click `saviorsynth_v27_windows_x64.exe` |
-| Linux   | `chmod +x saviorsynth_v27_linux_x86_64 && ./saviorsynth_v27_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
+| Windows 10/11 x64 | double-click `saviorsynth_v28_windows_x64.exe` |
+| Linux   | `chmod +x saviorsynth_v28_linux_x86_64 && ./saviorsynth_v28_linux_x86_64` (needs the usual desktop libraries: X11, Xinerama/Xcursor/Xfixes, pango, cairo, ALSA — present on any desktop distro; binary needs glibc 2.38+ = Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older distro just run `./build_all.sh`) |
 
 Play with the on-screen keyboard (mouse; drag to glissando; click height = velocity), the computer keyboard,
 or a MIDI keyboard (first MIDI port is auto-connected; choose another in the top-right menu).
@@ -194,10 +194,10 @@ or *User* preset replaces the session (tempo, drum pattern); other categories ke
 ## Command line
 
 ```
-saviorsynth_v27 --list                         list presets
-saviorsynth_v27 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
-saviorsynth_v27 --render all outdir/           render every preset
-saviorsynth_v27 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
+saviorsynth_v28 --list                         list presets
+saviorsynth_v28 --render "supersaw" out.wav    render one preset to a 16-bit WAV (--note 48 --seconds 4)
+saviorsynth_v28 --render all outdir/           render every preset
+saviorsynth_v28 --selftest                     headless regression test: NaN / silence / clipping / CPU for all presets
 ```
 
 ## Building
@@ -269,3 +269,22 @@ On the **LAYER** page, the new *SPLIT KEYBOARD* panel lets each side of the spli
 - **Find presets**: press `/` (or Ctrl+F), type part of a name or category (for example `pad`, `bass`, `lab`); the preset list narrows to the matches and the first one loads. Empty text clears the filter. PgUp / PgDn step through the (filtered) list.
 - **Shortcuts**: F1 help window, F2 / F3 / F4 switch Synth / Drums / Layer pages, Esc = panic (all notes off).
 - **Visual feedback**: switches and knob rings now light up under the pointer.
+
+
+## Audit release (v28)
+**Fixed**
+- Switching Poly / Mono / Legato with keys held no longer leaves notes ringing.
+- A repeated key press across a Split toggle no longer leaves a note hanging.
+- Changing MIDI port or channel, or opening a dialog while holding a computer key, now releases the held notes.
+- Looper: pressing Clear twice quickly no longer leaves the old overdub in the next take.
+- Recorder: a full queue drops whole stereo frames, so channels can no longer swap.
+- Imported wavetables survive an audio-device reconnect.
+- Layer B release tails are no longer cut off by the next note while free voices remain.
+- Preset / port names containing `|`, `_` or a backslash no longer shift menu entries; the wavetable list shows paths unescaped.
+- Loading a preset file while a search filter is active shows it; Next no longer skips the first match.
+- Help and Import windows are freed on close; unknown command-line options are rejected.
+
+**Interface**
+- The status bar shows the preset name, its position and an "edited" marker.
+- Closing with unsaved sound changes asks first. Saving shows a confirmation.
+- Tooltips on the toolbar; help window centred on screen; computer-keyboard octave shown in the status bar.
